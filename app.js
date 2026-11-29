@@ -1,7 +1,7 @@
 /* 司法書士スマホ学習：画面と出題・同期 */
 (function () {
   'use strict';
-  var APP_VERSION = '1.4.0';
+  var APP_VERSION = '1.6.0';
   var GAS_PAT = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
   var URL_KEY = 'sms.url', FS_KEY = 'sms.fs', RESUME_KEY = 'sms.resume';
   var PAGE = 500, LIST_STEP = 50;
@@ -87,12 +87,30 @@
     S.pending++; paintSync(); scheduleSync();
   }
 
-  /* ---------- 出題（AppSheet の 次_anki と同じ順） ---------- */
+  /* ---------- 出題（間違い 2・旬の復習 2・未学習 1） ---------- */
   function answered(m) { return (m.c || 0) + (m.w || 0); }
   function rate(m) { var n = answered(m); return n ? m.c / n : 0; }
   function nullLast(v) { return v == null ? Infinity : v; }
   function cmpDue(a, b) { return nullLast(a.next) - nullLast(b.next) || b.w - a.w || rate(a) - rate(b) || a.id - b.id; }
-  function cmpDebt(a, b) { return nullLast(a.next) - nullLast(b.next) || b.debt - a.debt || b.w - a.w || rate(a) - rate(b) || a.id - b.id; }
+  function byIdAsc(a, b) { return a.id - b.id; }
+  var DAY = 86400000, WRONG_KEEP = 7 * DAY; // 間違いとして優先するのは 7 日
+  var REAL_FROM = new Date(2010, 0, 1).getTime();
+  var SLOTS = ['wrong', 'fresh', 'wrong', 'fresh', 'new'];
+  var CMP = {
+    wrong: function (a, b) { return b.last - a.last || a.id - b.id; }, // 最近の×が先
+    fresh: function (a, b) { return (a.lv || 0) - (b.lv || 0) || a.next - b.next || a.id - b.id; }, // 間隔の短いものが先
+    'new': byIdAsc, stale: cmpDue, later: cmpDue
+  };
+  var KIND_NAME = { wrong: '間違い', fresh: '旬の復習', 'new': '未学習', stale: '旬を過ぎた復習', later: 'まだ先の復習' };
+  function isMiss(m) { return m.last != null && m.next != null && m.next >= m.last && m.next - m.last <= 31 * 60000; } // 最後が×（次回が 30 分後）
+  function kindOf(m, now) {
+    if (!answered(m)) return 'new';
+    if (isMiss(m)) return now - m.last <= WRONG_KEEP ? 'wrong' : 'stale';
+    if (m.next == null || m.next > now) return 'later';
+    // 旬＝遅れが予定の間隔以内。元データには 2001/3/10 などの仮の日付があるので、間隔はレベルから決まる長さまで
+    var gap = m.last == null ? 0 : Math.min(m.next - m.last, Math.pow(2, Math.min((m.lv || 0) + 1, 16)) * DAY);
+    return now - m.next <= Math.max(2 * DAY, gap) ? 'fresh' : 'stale';
+  }
   function poolFor(mode) {
     var st = settings;
     return metas.filter(function (m) {
@@ -113,17 +131,19 @@
       var after = pool.filter(function (m) { return curId == null || m.id > curId; });
       return after.length ? after[0].id : null;
     }
-    var others = pool.filter(function (m) { return m.id !== curId; });
-    var k = (study.own + study.rest) % 5, hit;
-    if (k <= 2) {
-      hit = best(others.filter(function (m) { return answered(m) === 0; }), function (a, b) { return a.id - b.id; });
-      if (hit) return hit.id;
-    } else if (k === 4) {
-      hit = best(others.filter(function (m) { return m.debt > 0; }), cmpDebt);
+    // 5 問で 1 組。当てはまる問題がない枠は、旬の復習 → 7 日以内の× → 旬を過ぎた復習 → 未学習 → まだ先の復習 の順で埋める
+    var now = Date.now(), box = { wrong: [], fresh: [], 'new': [], stale: [], later: [] };
+    pool.forEach(function (m) {
+      if (m.id === curId) return;
+      var kd = kindOf(m, now);
+      if (kd !== 'wrong' || m.next <= now) box[kd].push(m); // × から 30 分はまだ出さない
+    });
+    var order = [SLOTS[(study.own + study.rest) % 5], 'fresh', 'wrong', 'stale', 'new', 'later'];
+    for (var i = 0; i < order.length; i++) {
+      var hit = best(box[order[i]], CMP[order[i]]);
       if (hit) return hit.id;
     }
-    hit = best(others.filter(function (m) { return m.next != null && answered(m) > 0; }), cmpDue);
-    return hit ? hit.id : null;
+    return null;
   }
   function startOfToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
   function addDays(ms, n) { var d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); }
@@ -137,7 +157,7 @@
       var now = Date.now();
       if (ok) {
         m.lv = Math.min(m.lv || 0, m.c || 0); // レベルは正解数を超えない（元データの異常値よけ）
-        m.next = addDays(startOfToday(), Math.pow(2, Math.min(m.lv + 1, 16)));
+        m.next = addDays(startOfToday(), Math.pow(2, Math.min(m.lv + 2, 16))); // 4・8・16・32 日…
         m.lv = m.lv + 1; m.c = (m.c || 0) + 1; m.debt = Math.max(0, (m.debt || 0) - 1);
       } else {
         m.next = now + 30 * 60000;
@@ -157,7 +177,7 @@
       await saveMeta(m);
       await kvSet('study', study);
       await kvSet('countDirty', true);
-      await addOp('grade', m.id, { ok: ok, at: now }); // 送るのは結果と時刻だけ。数値はサーバーが時刻順に計算する
+      await addOp('grade', m.id, { ok: ok, at: now, iv: 2 }); // 送るのは結果と時刻だけ。数値はサーバーが時刻順に計算する
       await nextQuestion();
       if (hitGoal) toast('🎯 ' + hitGoal + '問 達成！（今日 ' + (goalDaily[dk] || 0) + ' 回目）', 3000);
     } finally {
@@ -206,20 +226,21 @@
       main.innerHTML = '<div class="card"><h2>はじめに</h2><p class="muted">設定でデータの接続先を入れると、問題を読み込みます。</p><button class="btn primary" data-act="goSettings">設定を開く</button></div>';
       return;
     }
-    var today = startOfToday(), todayN = 0, total = 0, due = 0, fresh = 0, now = Date.now();
+    var today = startOfToday(), todayN = 0, total = 0, cnt = { wrong: 0, fresh: 0, 'new': 0, stale: 0, later: 0 }, now = Date.now();
     metas.forEach(function (m) {
       var a = answered(m); total += a;
       if (m.last != null && m.last >= today && a) todayN++;
-      if (!a) fresh++; else if (m.next != null && m.next <= now) due++;
+      cnt[kindOf(m, now)]++;
     });
     var st = settings;
     main.innerHTML = launchHtml() +
       (conflicts.length ? '<div class="card"><h2>修正がぶつかった問題 ' + conflicts.length + ' 件</h2><p class="muted">別の端末でも同じ問題が直されています。どちらを残すか選んでください。</p><button class="btn primary" data-act="openConflict">確認する</button></div>' : '') +
       '<div class="card"><div class="stats">' +
       '<div class="stat"><b>' + todayN.toLocaleString() + '</b><span>今日の回答</span></div>' +
-      '<div class="stat"><b>' + due.toLocaleString() + '</b><span>復習の時期</span></div>' +
-      '<div class="stat"><b>' + fresh.toLocaleString() + '</b><span>未学習</span></div>' +
-      '</div><p class="muted" style="margin:10px 0 0">総回答 ' + total.toLocaleString() + ' ／ 問題 ' + metas.length.toLocaleString() + ' 件</p></div>' +
+      '<div class="stat"><b>' + cnt.wrong.toLocaleString() + '</b><span>最近の×</span></div>' +
+      '<div class="stat"><b>' + cnt.fresh.toLocaleString() + '</b><span>旬の復習</span></div>' +
+      '<div class="stat"><b>' + cnt['new'].toLocaleString() + '</b><span>未学習</span></div>' +
+      '</div><p class="muted" style="margin:10px 0 0">総回答 ' + total.toLocaleString() + ' ／ 問題 ' + metas.length.toLocaleString() + ' 件 ／ 旬を過ぎた復習 ' + cnt.stale.toLocaleString() + '</p></div>' +
       '<div class="card stack"><button class="btn primary" data-act="start" data-mode="anki">全体で学習</button>' +
       '<label class="check"><input type="checkbox" id="walkOnly"' + (st.walk ? ' checked' : '') + '>ウォーク問だけ</label></div>' +
       '<div class="card"><h2>科目別</h2>' +
@@ -386,14 +407,35 @@
     paintDash();
   }
 
+  /* ---------- いま出ている問題の記録（正答率・最終回答日・次回実施日） ---------- */
+  function ymd(ms) { var d = new Date(ms); return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate(); }
+  function hm(ms) { var d = new Date(ms); return d.getHours() + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function dayDiff(ms) { var d = new Date(ms); d.setHours(0, 0, 0, 0); return Math.round((d.getTime() - startOfToday()) / 86400000); }
+  function qInfoHtml(m) {
+    var n = answered(m), cell = function (label, v, sub) { return '<div><span>' + label + '</span><b>' + v + '</b><small>' + sub + '</small></div>'; };
+    var last = ['―', 'まだ'], next = ['―', '未定'], d;
+    if (n && m.last != null && m.last >= REAL_FROM) { // 未学習の問題に入っている仮の日付は出さない
+      d = dayDiff(m.last);
+      last = [ymd(m.last), d >= 0 ? '今日 ' + hm(m.last) : d === -1 ? '昨日' : -d + '日前'];
+    }
+    if (n && m.next != null) {
+      d = dayDiff(m.next); // × のあとは 30 分後なので、今日のうちなら時刻も出す
+      next = [ymd(m.next), d === 0 ? '今日' + (hm(m.next) === '0:00' ? '' : ' ' + hm(m.next)) : d > 0 ? (d === 1 ? '明日' : 'あと' + d + '日') : -d + '日すぎ'];
+    }
+    var cat = [m.s, m.l, m.m, m.n].filter(Boolean).map(esc).join(' › ');
+    return '<div class="score qStat">' +
+      cell('正答率', n ? Math.round(rate(m) * 100) + '%' : '―', n ? '○' + (m.c || 0) + ' ×' + (m.w || 0) : '未学習') +
+      cell('最終回答日', last[0], last[1]) + cell('次回実施日', next[0], next[1]) + '</div>' +
+      '<div class="qMeta">ID ' + m.id + ' ・ レベル ' + (m.lv || 0) + ' ・ 借金 ' + (m.debt || 0) + ' ・ ' + KIND_NAME[kindOf(m, Date.now())] + '<br>' + cat + '</div>';
+  }
+
   async function showQuestion(id) {
     var m = byId.get(id); if (!m) return;
     var t = await getText(id) || { q: '', a: '' };
     S.curId = id; S.revealed = false;
     if (S.view !== 'study') { S.view = 'study'; $('title').textContent = TITLES.study; $('backBtn').hidden = false; $('tabs').hidden = true; }
-    var cat = [m.s, m.l, m.m, m.n].filter(Boolean).map(esc).join(' › ');
     main.innerHTML = '<div class="study">' + launchHtml() + '<div class="score" id="score">' + scoreHtml() + '</div>' +
-      '<div class="qMeta">ID ' + m.id + ' ・ レベル ' + (m.lv || 0) + ' ・ ○' + (m.c || 0) + ' ×' + (m.w || 0) + ' ・ 借金 ' + (m.debt || 0) + '<br>' + cat + '</div>' +
+      '<div id="qInfo">' + qInfoHtml(m) + '</div>' +
       '<div class="tools"><button data-act="prev"' + (S.trail.length ? '' : ' disabled') + '>前へ</button><button data-act="skip">スキップ</button>' +
       '<button data-act="flag" data-f="walk" class="' + (m.walk ? 'on' : '') + '">ウォーク</button><button data-act="flag" data-f="fix" class="' + (m.fix ? 'on' : '') + '">要修正</button><button data-act="edit">修正</button></div>' +
       '<div class="card"><div class="qText">' + esc(t.q) + '</div>' +
@@ -672,6 +714,8 @@
       if (S.view === 'study' && S.curId != null && !byId.has(S.curId)) {
         toast('この問題は別の端末で消されました'); nextQuestion();
       }
+      var qi = $('qInfo'), qm = byId.get(S.curId); // 別の端末の○×が届いたら、出ている問題の記録も直す
+      if (S.view === 'study' && qi && qm) qi.innerHTML = qInfoHtml(qm);
       if (S.view === 'home') renderHome();
       if (S.view === 'settings' && force) renderSettings();
     } catch (e) {

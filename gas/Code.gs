@@ -5,7 +5,7 @@
  * 複数端末の同期：○×は「いつ・どちらだったか」を問題ごとに積み、時刻順に計算し直す。
  * どの端末から、どの順番で届いても同じ結果になる。
  */
-var VER = '1.4.0';
+var VER = '1.6.0';
 var REQUIRED_Q = ['ID', '問題', '答え', '科目', '大分類', '中分類', '小分類', '正解数', '誤答数', '正答率', 'レベル', '次回実施日', '最終実施日', 'ウォーク問', '要修正', '借金'];
 var COPY_NAME = '司法書士スマホ学習_データ';
 var Q_SHEET = 'T_mondai', H_SHEET = 'T_history', S_SHEET = '設定', LOG_SHEET = '同期記録', DEVICE_SHEET = '端末', GOAL_SHEET = '10問達成';
@@ -255,7 +255,8 @@ function writeCount_(ss, device, own) {
   d.appendRow([device, num_(own), new Date()]);
 }
 
-/* 元の状態に、○×を時刻順に当てはめて今の状態を出す（AppSheet と同じ式） */
+/* 元の状態に、○×を時刻順に当てはめて今の状態を出す。
+ * 出来事の 4 つ目が 2 なら v1.6.0 の間隔（4・8・16 日…）、なければ前の間隔（2・4・8 日…） */
 function replay_(base, events) {
   // レベルは正解数を超えない。元のデータに日付が混ざった行（レベル 46104 など）を正す
   var st = { c: base.c, w: base.w, lv: Math.min(base.lv, base.c), debt: base.debt, next: base.next, last: base.last };
@@ -264,7 +265,7 @@ function replay_(base, events) {
     if (ok) {
       var d = new Date(at);
       d.setHours(0, 0, 0, 0);
-      d.setDate(d.getDate() + Math.pow(2, Math.min(st.lv + 1, MAX_POWER)));
+      d.setDate(d.getDate() + Math.pow(2, Math.min(st.lv + (e[3] === 2 ? 2 : 1), MAX_POWER)));
       st.next = d.getTime();
       st.lv += 1; st.c += 1; st.debt = Math.max(0, st.debt - 1);
     } else {
@@ -289,7 +290,9 @@ function applyGrade_(q, hs, hHead, c, row, id, op) {
   var dt = op.data, now = Date.now();
   var at = Number(dt.at || dt.last) || now;
   if (at > now + FUTURE_LIMIT_MS) at = now; // 端末の時計が進みすぎているとき
-  saved.e.push([at, dt.ok ? 1 : 0, op.opId]);
+  var ev = [at, dt.ok ? 1 : 0, op.opId];
+  if (Number(dt.iv) === 2) ev.push(2);
+  saved.e.push(ev);
   saved.e.sort(function (a, b) { return a[0] - b[0] || String(a[2]).localeCompare(String(b[2])); });
 
   var st = replay_(saved.b, saved.e);
