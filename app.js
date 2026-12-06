@@ -1,7 +1,7 @@
 /* 司法書士スマホ学習：画面と出題・同期 */
 (function () {
   'use strict';
-  var APP_VERSION = '1.7.0';
+  var APP_VERSION = '1.8.0';
   var GAS_PAT = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
   var URL_KEY = 'sms.url', FS_KEY = 'sms.fs', RESUME_KEY = 'sms.resume';
   var PAGE = 500, LIST_STEP = 50;
@@ -87,12 +87,14 @@
     S.pending++; paintSync(); scheduleSync();
   }
 
-  /* ---------- 出題（AppSheet の 次_anki と同じ順：v1.4.0 までの決め方に戻した） ---------- */
+  /* ---------- 出題（5 問で 1 回り：未学習 3・前に×だった問題 1・復習の時期 1） ---------- */
   function answered(m) { return (m.c || 0) + (m.w || 0); }
   function rate(m) { var n = answered(m); return n ? m.c / n : 0; }
   function nullLast(v) { return v == null ? Infinity : v; }
   function cmpDue(a, b) { return nullLast(a.next) - nullLast(b.next) || b.w - a.w || rate(a) - rate(b) || a.id - b.id; }
-  function cmpDebt(a, b) { return nullLast(a.next) - nullLast(b.next) || b.debt - a.debt || b.w - a.w || rate(a) - rate(b) || a.id - b.id; }
+  var DAY = 86400000;
+  function isMiss(m) { return m.last != null && m.next != null && m.next >= m.last && m.next - m.last <= 31 * 60000; } // 最後が×（次回が 30 分後）
+  function missWaiting(m, now) { return isMiss(m) && now - m.last < DAY; } // ×から 1 日たつまでは出さない
   var REAL_FROM = new Date(2010, 0, 1).getTime();
   function poolFor(mode) {
     var st = settings;
@@ -114,16 +116,17 @@
       var after = pool.filter(function (m) { return curId == null || m.id > curId; });
       return after.length ? after[0].id : null;
     }
-    var others = pool.filter(function (m) { return m.id !== curId; });
+    var now = Date.now(), others = pool.filter(function (m) { return m.id !== curId; });
     var k = (study.own + study.rest) % 5, hit;
     if (k <= 2) {
       hit = best(others.filter(function (m) { return answered(m) === 0; }), function (a, b) { return a.id - b.id; });
       if (hit) return hit.id;
-    } else if (k === 4) {
-      hit = best(others.filter(function (m) { return m.debt > 0; }), cmpDebt);
+    } else if (k === 4) { // 最後に×だった問題（1 日おいて・古い×から）。○を取れば外れる
+      hit = best(others.filter(function (m) { return isMiss(m) && !missWaiting(m, now); }), function (a, b) { return a.last - b.last || a.id - b.id; });
       if (hit) return hit.id;
     }
-    hit = best(others.filter(function (m) { return m.next != null && answered(m) > 0; }), cmpDue);
+    hit = best(others.filter(function (m) { return m.next != null && answered(m) > 0 && !missWaiting(m, now); }), cmpDue);
+    if (!hit) hit = best(others.filter(function (m) { return answered(m) > 0; }), cmpDue); // ほかに出せる問題がないときだけ、×から 1 日たたない問題も
     return hit ? hit.id : null;
   }
   function startOfToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
@@ -406,7 +409,7 @@
     return '<div class="score qStat">' +
       cell('正答率', n ? Math.round(rate(m) * 100) + '%' : '―', n ? '○' + (m.c || 0) + ' ×' + (m.w || 0) : '未学習') +
       cell('最終回答日', last[0], last[1]) + cell('次回実施日', next[0], next[1]) + '</div>' +
-      '<div class="qMeta">ID ' + m.id + ' ・ レベル ' + (m.lv || 0) + ' ・ 借金 ' + (m.debt || 0) + '<br>' + cat + '</div>';
+      '<div class="qMeta">ID ' + m.id + ' ・ レベル ' + (m.lv || 0) + '<br>' + cat + '</div>';
   }
 
   async function showQuestion(id) {
