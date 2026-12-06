@@ -1,7 +1,7 @@
 /* 司法書士スマホ学習：画面と出題・同期 */
 (function () {
   'use strict';
-  var APP_VERSION = '1.6.0';
+  var APP_VERSION = '1.7.0';
   var GAS_PAT = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
   var URL_KEY = 'sms.url', FS_KEY = 'sms.fs', RESUME_KEY = 'sms.resume';
   var PAGE = 500, LIST_STEP = 50;
@@ -87,30 +87,13 @@
     S.pending++; paintSync(); scheduleSync();
   }
 
-  /* ---------- 出題（間違い 2・旬の復習 2・未学習 1） ---------- */
+  /* ---------- 出題（AppSheet の 次_anki と同じ順：v1.4.0 までの決め方に戻した） ---------- */
   function answered(m) { return (m.c || 0) + (m.w || 0); }
   function rate(m) { var n = answered(m); return n ? m.c / n : 0; }
   function nullLast(v) { return v == null ? Infinity : v; }
   function cmpDue(a, b) { return nullLast(a.next) - nullLast(b.next) || b.w - a.w || rate(a) - rate(b) || a.id - b.id; }
-  function byIdAsc(a, b) { return a.id - b.id; }
-  var DAY = 86400000, WRONG_KEEP = 7 * DAY; // 間違いとして優先するのは 7 日
+  function cmpDebt(a, b) { return nullLast(a.next) - nullLast(b.next) || b.debt - a.debt || b.w - a.w || rate(a) - rate(b) || a.id - b.id; }
   var REAL_FROM = new Date(2010, 0, 1).getTime();
-  var SLOTS = ['wrong', 'fresh', 'wrong', 'fresh', 'new'];
-  var CMP = {
-    wrong: function (a, b) { return b.last - a.last || a.id - b.id; }, // 最近の×が先
-    fresh: function (a, b) { return (a.lv || 0) - (b.lv || 0) || a.next - b.next || a.id - b.id; }, // 間隔の短いものが先
-    'new': byIdAsc, stale: cmpDue, later: cmpDue
-  };
-  var KIND_NAME = { wrong: '間違い', fresh: '旬の復習', 'new': '未学習', stale: '旬を過ぎた復習', later: 'まだ先の復習' };
-  function isMiss(m) { return m.last != null && m.next != null && m.next >= m.last && m.next - m.last <= 31 * 60000; } // 最後が×（次回が 30 分後）
-  function kindOf(m, now) {
-    if (!answered(m)) return 'new';
-    if (isMiss(m)) return now - m.last <= WRONG_KEEP ? 'wrong' : 'stale';
-    if (m.next == null || m.next > now) return 'later';
-    // 旬＝遅れが予定の間隔以内。元データには 2001/3/10 などの仮の日付があるので、間隔はレベルから決まる長さまで
-    var gap = m.last == null ? 0 : Math.min(m.next - m.last, Math.pow(2, Math.min((m.lv || 0) + 1, 16)) * DAY);
-    return now - m.next <= Math.max(2 * DAY, gap) ? 'fresh' : 'stale';
-  }
   function poolFor(mode) {
     var st = settings;
     return metas.filter(function (m) {
@@ -131,19 +114,17 @@
       var after = pool.filter(function (m) { return curId == null || m.id > curId; });
       return after.length ? after[0].id : null;
     }
-    // 5 問で 1 組。当てはまる問題がない枠は、旬の復習 → 7 日以内の× → 旬を過ぎた復習 → 未学習 → まだ先の復習 の順で埋める
-    var now = Date.now(), box = { wrong: [], fresh: [], 'new': [], stale: [], later: [] };
-    pool.forEach(function (m) {
-      if (m.id === curId) return;
-      var kd = kindOf(m, now);
-      if (kd !== 'wrong' || m.next <= now) box[kd].push(m); // × から 30 分はまだ出さない
-    });
-    var order = [SLOTS[(study.own + study.rest) % 5], 'fresh', 'wrong', 'stale', 'new', 'later'];
-    for (var i = 0; i < order.length; i++) {
-      var hit = best(box[order[i]], CMP[order[i]]);
+    var others = pool.filter(function (m) { return m.id !== curId; });
+    var k = (study.own + study.rest) % 5, hit;
+    if (k <= 2) {
+      hit = best(others.filter(function (m) { return answered(m) === 0; }), function (a, b) { return a.id - b.id; });
+      if (hit) return hit.id;
+    } else if (k === 4) {
+      hit = best(others.filter(function (m) { return m.debt > 0; }), cmpDebt);
       if (hit) return hit.id;
     }
-    return null;
+    hit = best(others.filter(function (m) { return m.next != null && answered(m) > 0; }), cmpDue);
+    return hit ? hit.id : null;
   }
   function startOfToday() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
   function addDays(ms, n) { var d = new Date(ms); d.setDate(d.getDate() + n); return d.getTime(); }
@@ -226,21 +207,20 @@
       main.innerHTML = '<div class="card"><h2>はじめに</h2><p class="muted">設定でデータの接続先を入れると、問題を読み込みます。</p><button class="btn primary" data-act="goSettings">設定を開く</button></div>';
       return;
     }
-    var today = startOfToday(), todayN = 0, total = 0, cnt = { wrong: 0, fresh: 0, 'new': 0, stale: 0, later: 0 }, now = Date.now();
+    var today = startOfToday(), todayN = 0, total = 0, due = 0, fresh = 0, now = Date.now();
     metas.forEach(function (m) {
       var a = answered(m); total += a;
       if (m.last != null && m.last >= today && a) todayN++;
-      cnt[kindOf(m, now)]++;
+      if (!a) fresh++; else if (m.next != null && m.next <= now) due++;
     });
     var st = settings;
     main.innerHTML = launchHtml() +
       (conflicts.length ? '<div class="card"><h2>修正がぶつかった問題 ' + conflicts.length + ' 件</h2><p class="muted">別の端末でも同じ問題が直されています。どちらを残すか選んでください。</p><button class="btn primary" data-act="openConflict">確認する</button></div>' : '') +
       '<div class="card"><div class="stats">' +
       '<div class="stat"><b>' + todayN.toLocaleString() + '</b><span>今日の回答</span></div>' +
-      '<div class="stat"><b>' + cnt.wrong.toLocaleString() + '</b><span>最近の×</span></div>' +
-      '<div class="stat"><b>' + cnt.fresh.toLocaleString() + '</b><span>旬の復習</span></div>' +
-      '<div class="stat"><b>' + cnt['new'].toLocaleString() + '</b><span>未学習</span></div>' +
-      '</div><p class="muted" style="margin:10px 0 0">総回答 ' + total.toLocaleString() + ' ／ 問題 ' + metas.length.toLocaleString() + ' 件 ／ 旬を過ぎた復習 ' + cnt.stale.toLocaleString() + '</p></div>' +
+      '<div class="stat"><b>' + due.toLocaleString() + '</b><span>復習の時期</span></div>' +
+      '<div class="stat"><b>' + fresh.toLocaleString() + '</b><span>未学習</span></div>' +
+      '</div><p class="muted" style="margin:10px 0 0">総回答 ' + total.toLocaleString() + ' ／ 問題 ' + metas.length.toLocaleString() + ' 件</p></div>' +
       '<div class="card stack"><button class="btn primary" data-act="start" data-mode="anki">全体で学習</button>' +
       '<label class="check"><input type="checkbox" id="walkOnly"' + (st.walk ? ' checked' : '') + '>ウォーク問だけ</label></div>' +
       '<div class="card"><h2>科目別</h2>' +
@@ -426,7 +406,7 @@
     return '<div class="score qStat">' +
       cell('正答率', n ? Math.round(rate(m) * 100) + '%' : '―', n ? '○' + (m.c || 0) + ' ×' + (m.w || 0) : '未学習') +
       cell('最終回答日', last[0], last[1]) + cell('次回実施日', next[0], next[1]) + '</div>' +
-      '<div class="qMeta">ID ' + m.id + ' ・ レベル ' + (m.lv || 0) + ' ・ 借金 ' + (m.debt || 0) + ' ・ ' + KIND_NAME[kindOf(m, Date.now())] + '<br>' + cat + '</div>';
+      '<div class="qMeta">ID ' + m.id + ' ・ レベル ' + (m.lv || 0) + ' ・ 借金 ' + (m.debt || 0) + '<br>' + cat + '</div>';
   }
 
   async function showQuestion(id) {
