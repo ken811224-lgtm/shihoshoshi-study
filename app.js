@@ -1,7 +1,7 @@
 /* 司法書士スマホ学習：画面と出題・同期 */
 (function () {
   'use strict';
-  var APP_VERSION = '1.8.0';
+  var APP_VERSION = '1.9.0';
   var GAS_PAT = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
   var URL_KEY = 'sms.url', FS_KEY = 'sms.fs', RESUME_KEY = 'sms.resume';
   var PAGE = 500, LIST_STEP = 50;
@@ -12,6 +12,7 @@
   var daily = {}, needDaily = true; // 日ごとの回答数（鍵は 20261121 の形）
   var goalDaily = {}; // 日ごとの 10問達成の回数（10・20・30 問目でそれぞれ 1 回）
   var DASH_KEY = 'sms.dash';
+  var textLinks = { at: 0, links: [], books: {} }, textById = new Map(); // テキスト（基本書）のページとのリンク
   var grading = false, gradeSeq = 0; // ○×の処理中（二度押しを止める）
   var LAUNCH_KEY = 'sms.launch', LAUNCH_GOAL = 10, LAUNCH_AWAY = 5 * 60000; // 5 分以上離れたら、次は 0 から
   var launch = { n: 0, away: 0 }; // 立ち上げてから解いた数
@@ -418,7 +419,7 @@
     S.curId = id; S.revealed = false;
     if (S.view !== 'study') { S.view = 'study'; $('title').textContent = TITLES.study; $('backBtn').hidden = false; $('tabs').hidden = true; }
     main.innerHTML = '<div class="study">' + launchHtml() + '<div class="score" id="score">' + scoreHtml() + '</div>' +
-      '<div id="qInfo">' + qInfoHtml(m) + '</div>' +
+      '<div id="qInfo">' + qInfoHtml(m) + '</div>' + '<div id="tLinks">' + textLinksHtml(id) + '</div>' +
       '<div class="tools"><button data-act="prev"' + (S.trail.length ? '' : ' disabled') + '>前へ</button><button data-act="skip">スキップ</button>' +
       '<button data-act="flag" data-f="walk" class="' + (m.walk ? 'on' : '') + '">ウォーク</button><button data-act="flag" data-f="fix" class="' + (m.fix ? 'on' : '') + '">要修正</button><button data-act="edit">修正</button></div>' +
       '<div class="card"><div class="qText">' + esc(t.q) + '</div>' +
@@ -426,6 +427,27 @@
       '<div class="actions" id="actions"><button class="btn primary" data-act="reveal">答えを見る</button></div></div>';
     main.scrollTop = 0;
     saveResume();
+  }
+  /* テキストのページ（PC のテキスト画面でつないだもの） */
+  function indexTextLinks() {
+    textById = new Map();
+    (textLinks.links || []).forEach(function (l) {
+      var a = textById.get(l[0]); if (!a) textById.set(l[0], a = []);
+      a.push(l);
+    });
+  }
+  function textLinksHtml(id) {
+    var a = textById.get(id); if (!a || !a.length) return '';
+    return '<div class="tLinks">' + a.map(function (l) {
+      var name = (textLinks.books[l[1]] || '').replace(/^\d+_/, '');
+      return '<a href="text.html#b=' + encodeURIComponent(l[1]) + '&f=' + encodeURIComponent(l[2]) + '" target="_blank" rel="noopener">📖 ' + esc(name) + ' ' + esc(l[3] || '') + '</a>';
+    }).join('') + '</div>';
+  }
+  async function refreshTextLinks() {
+    var j = await api({ action: 'textLinks' });
+    textLinks = { at: Date.now(), links: j.links || [], books: j.books || {} };
+    await kvSet('textLinks', textLinks); indexTextLinks();
+    var box = $('tLinks'); if (box && S.view === 'study' && S.curId != null) box.innerHTML = textLinksHtml(S.curId);
   }
   function reveal() {
     S.revealed = true; $('aBox').hidden = false;
@@ -692,6 +714,7 @@
       else if (await pullChanges()) await download(false); // 学習を止めないよう、消さずに上から読み直す
       if (manual) needDaily = true;
       if (needDaily) { try { await refreshDaily(); } catch (e) { /* 記録の表示だけなので同期は止めない */ } }
+      if (manual || Date.now() - (textLinks.at || 0) > 10 * 60000) { try { await refreshTextLinks(); } catch (e) { /* リンクの表示だけ */ } }
       S.pending = await req('ops', 'readonly', function (s) { return s.count(); });
       if (manual) toast('同期しました');
       if (S.view === 'study' && S.curId != null && !byId.has(S.curId)) {
@@ -870,6 +893,7 @@
     conflicts = await kvGet('conflicts') || [];
     daily = await kvGet('daily') || {};
     goalDaily = await kvGet('goalDaily') || {};
+    textLinks = await kvGet('textLinks') || textLinks; indexTextLinks();
     deviceId = await kvGet('device');
     if (!deviceId) { deviceId = 'd' + uid(); await kvSet('device', deviceId); }
     S.pending = await req('ops', 'readonly', function (s) { return s.count(); });

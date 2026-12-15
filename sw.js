@@ -1,7 +1,8 @@
 /* 画面の部品を端末にしまう。版を上げたら CACHE も app.js の APP_VERSION と同じ番号にする */
-var CACHE = 'sms-v1.8.0';
+var CACHE = 'sms-v1.9.0';
 var FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.json',
-  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
+  'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
+  'text.html', 'text.css', 'text.js'];
 
 self.addEventListener('install', function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

@@ -88,3 +88,6 @@ textarea { min-height: 130px; line-height: 1.6; resize: vertical; }
 .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .seg button { flex: 1; min-height: 36px; border: 0; background: none; color: var(--muted); font-size: 13px; }
 .seg button.on { background: var(--accent); color: var(--accent-text); font-weight: 700; }
+
+.tLinks { display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 8px; }
+.tLinks a { font-size: 13px; padding: 3px 9px; border: 1px solid var(--accent); border-radius: 14px; color: var(--accent); text-decoration: none; background: var(--card); }
