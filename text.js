@@ -3,7 +3,7 @@
  * 問題の文は、同じアドレスの問題集アプリが端末にしまったもの（IndexedDB）を読むだけ。 */
 (function () {
   'use strict';
-  var VER = '1.9.0';
+  var VER = '1.10.0';
   var URL_KEY = 'sms.url', PEND_KEY = 'sms.text.pending', POS_KEY = 'sms.text.pos', VIEW_KEY = 'sms.text.view';
   var BOOK_FILE = '_book';
   var COLORS = { hl: ['#ffe14d', '#8be28b', '#ff9ec4', '#8cc8ff'], pen: ['#d92d20', '#1d4ed8', '#111111', '#15803d'] };
@@ -13,7 +13,92 @@
   function lsGet(k, d) { try { var v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
   function lsSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   function gasUrl() { try { return localStorage.getItem(URL_KEY) || ''; } catch (e) { return ''; } }
-  function imgUrl(id, w) { return 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(id) + '&sz=w' + w; }
+
+  /* ---------- 画像：GAS から受け取り、PC の中（IndexedDB）にしまう ---------- */
+  var IMG = { db: null, url: new Map(), wait: new Map(), queue: [], running: 0, MAX: 3, KEEP: 1500 };
+  function imgDb() {
+    if (IMG.db) return IMG.db;
+    IMG.db = new Promise(function (ok, ng) {
+      var r = indexedDB.open('sms-text', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('img'); };
+      r.onsuccess = function () { ok(r.result); };
+      r.onerror = function () { ng(r.error); };
+    });
+    return IMG.db;
+  }
+  function idb(mode, fn) {
+    return imgDb().then(function (db) {
+      return new Promise(function (ok, ng) {
+        var tx = db.transaction('img', mode), out, rq = fn(tx.objectStore('img'));
+        if (rq) rq.onsuccess = function () { out = rq.result; };
+        tx.oncomplete = function () { ok(out); }; tx.onerror = function () { ng(tx.error); };
+      });
+    });
+  }
+  function b64Blob(b64, mime) {
+    var bin = atob(b64), a = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i);
+    return new Blob([a], { type: mime || 'image/jpeg' });
+  }
+  function haveImg(file) { return IMG.url.has(file) ? Promise.resolve(true) : idb('readonly', function (st) { return st.getKey(file); }).then(function (k) { return k != null; }); }
+  // 画像の URL（しまってあればすぐ、なければ GAS から。急ぎは先に並べる）
+  function getImg(file, urgent) {
+    if (IMG.url.has(file)) return Promise.resolve(IMG.url.get(file));
+    if (IMG.wait.has(file)) { if (urgent) bump(file); return IMG.wait.get(file).p; }
+    var w = {}; w.p = new Promise(function (ok, ng) { w.ok = ok; w.ng = ng; });
+    IMG.wait.set(file, w);
+    idb('readonly', function (st) { return st.get(file); }).then(function (rec) {
+      if (rec && rec.blob) { done(file, rec.blob); return; }
+      if (urgent) IMG.queue.unshift(file); else IMG.queue.push(file);
+      pump();
+    }).catch(function () { IMG.queue.push(file); pump(); });
+    return w.p;
+  }
+  function bump(file) { var i = IMG.queue.indexOf(file); if (i > 0) { IMG.queue.splice(i, 1); IMG.queue.unshift(file); } }
+  function done(file, blob) {
+    var u = URL.createObjectURL(blob), w = IMG.wait.get(file);
+    IMG.url.set(file, u); IMG.wait.delete(file);
+    if (w) w.ok(u);
+    var th = $('thumbs').querySelector('.th[data-f="' + file + '"] img'); if (th && !th.getAttribute('src')) th.src = u;
+  }
+  function pump() {
+    while (IMG.running < IMG.MAX && IMG.queue.length) {
+      var file = IMG.queue.shift(); IMG.running++;
+      (function (file) {
+        var tries = 0;
+        (function once() {
+          api({ action: 'textImg', file: file }).then(function (j) {
+            var blob = b64Blob(j.data, j.mime);
+            idb('readwrite', function (st) { return st.put({ blob: blob, at: Date.now() }, file); }).catch(function () {});
+            done(file, blob); IMG.running--; pump(); trim();
+          }).catch(function (e) {
+            if (++tries < 3) { setTimeout(once, 1500 * tries); return; }
+            var w = IMG.wait.get(file); IMG.wait.delete(file); if (w) w.ng(e);
+            IMG.running--; pump();
+          });
+        })();
+      })(file);
+    }
+  }
+  // しまう枚数の上限（古いものから消す）
+  function trim() {
+    clearTimeout(trim.t);
+    trim.t = setTimeout(function () {
+      idb('readonly', function (st) { return st.count(); }).then(function (n) {
+        if (n <= IMG.KEEP) return;
+        var list = [];
+        return idb('readonly', function (st) {
+          var c = st.openCursor();
+          c.onsuccess = function () { var x = c.result; if (x) { list.push([x.key, x.value.at]); x.continue(); } };
+          return null;
+        }).then(function () {
+          list.sort(function (a, b) { return a[1] - b[1]; });
+          var del = list.slice(0, n - IMG.KEEP);
+          return idb('readwrite', function (st) { del.forEach(function (d) { st.delete(d[0]); }); return null; });
+        });
+      }).catch(function () {});
+    }, 5000);
+  }
 
   async function api(params) {
     var r = await fetch(gasUrl() + '?' + new URLSearchParams(params).toString(), { redirect: 'follow' });
@@ -28,8 +113,8 @@
     return j;
   }
 
-  var view = lsGet(VIEW_KEY, { spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0 });
-  var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [] };
+  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1 }, lsGet(VIEW_KEY, {}));
+  var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [], curQ: null };
   var RULER = new MarkTools.Ruler(); RULER.file = null;
 
   /* ---------- 問題（問題集アプリが端末にしまったもの） ---------- */
@@ -145,8 +230,20 @@
   /* ---------- 左のページ一覧 ---------- */
   function renderThumbs() {
     $('thumbs').innerHTML = S.book.pages.map(function (p, i) {
-      return '<button class="th" data-i="' + i + '" data-f="' + p[0] + '"><img loading="lazy" src="' + imgUrl(p[0], 160) + '" alt=""><span>p.' + label(i) + '</span>' + dotHtml(p[0]) + '</button>';
+      var u = IMG.url.get(p[0]);
+      return '<button class="th" data-i="' + i + '" data-f="' + p[0] + '"><img alt=""' + (u ? ' src="' + u + '"' : '') + '><span>p.' + label(i) + '</span>' + dotHtml(p[0]) + '</button>';
     }).join('');
+    // しまってあるページは一覧に小さく出す（取りには行かない）
+    if (!IMG.obs) IMG.obs = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        if (!e.isIntersecting) return;
+        var b = e.target, f = b.dataset.f, im = b.querySelector('img');
+        IMG.obs.unobserve(b);
+        if (im.getAttribute('src')) return;
+        haveImg(f).then(function (yes) { if (yes) getImg(f).then(function (u) { if (!im.getAttribute('src')) im.src = u; }); });
+      });
+    }, { root: $('thumbs') });
+    $('thumbs').querySelectorAll('.th').forEach(function (b) { IMG.obs.observe(b); });
   }
   function dotHtml(file) {
     var n = S.notes[file]; if (!n) return '';
@@ -158,12 +255,6 @@
     var d = b.querySelector('.dot'); if (d) d.remove();
     b.insertAdjacentHTML('beforeend', dotHtml(file));
   }
-  $('thumbs').addEventListener('error', function (e) { // ドライブが一度に多く頼まれると断ることがあるので、少しおいて読み直す
-    var im = e.target; if (im.tagName !== 'IMG') return;
-    var n = Number(im.dataset.retry || 0); if (n >= 4) return;
-    im.dataset.retry = n + 1;
-    setTimeout(function () { im.src = im.src.replace(/&r=\d+$/, '') + '&r=' + (n + 1); }, 1500 * (n + 1) + Math.random() * 1000);
-  }, true);
   $('thumbs').addEventListener('click', function (e) {
     var b = e.target.closest('.th'); if (!b) return;
     go(Number(b.dataset.i));
@@ -187,7 +278,8 @@
       if (b) { b.classList.add('cur'); if (k === 0) b.scrollIntoView({ block: 'nearest' }); }
     }
     // 先読み
-    for (var j = 1; j <= sp * 2; j++) if (i + sp - 1 + j < n) new Image().src = imgUrl(S.book.pages[i + sp - 1 + j][0], 1600);
+    for (var j = 1; j <= sp * 2 + 2; j++) if (i + sp - 1 + j < n) getImg(S.book.pages[i + sp - 1 + j][0]).catch(function () {});
+    if (i > 0) getImg(S.book.pages[i - 1][0]).catch(function () {});
     renderSide();
   }
   function renderPages() {
@@ -202,11 +294,10 @@
       S.shown.push(o);
       wirePage(o);
       o.img.onload = (function (o) { return function () { o.W = o.img.naturalWidth; o.H = o.img.naturalHeight; o.el.querySelector('.ld').remove(); layout(); }; })(o);
-      o.img.onerror = (function (o) { return function () { 
-        var n = Number(o.img.dataset.retry || 0);
-        if (n < 3) { o.img.dataset.retry = n + 1; setTimeout(function () { o.img.src = imgUrl(o.file, 1600) + '&r=' + (n + 1); }, 1200 * (n + 1)); return; }
-        o.el.querySelector('.ld').textContent = '画像を読めませんでした（この Chrome で Google にログインしているか確かめてください）'; }; })(o);
-      o.img.src = imgUrl(p[0], 1600);
+      (function (o) {
+        getImg(o.file, true).then(function (u) { if (S.shown.indexOf(o) >= 0) o.img.src = u; })
+          .catch(function (e) { var ld = o.el.querySelector('.ld'); if (ld) ld.textContent = '画像を読めませんでした：' + (e.message || e); });
+      })(o);
     }
     box.classList.toggle('fw', view.fit === 'w');
   }
@@ -228,7 +319,7 @@
       draw(o);
     });
   }
-  window.addEventListener('resize', function () { clearTimeout(layout.t); layout.t = setTimeout(layout, 100); });
+  window.addEventListener('resize', function () { clearTimeout(layout.t); layout.t = setTimeout(function () { if (!$('qPane').hidden !== (!!view.split && wide())) applySplit(); else layout(); }, 100); });
 
   /* ---------- 印を描く ---------- */
   function draw(o, live) {
@@ -347,6 +438,7 @@
   /* ---------- 右の欄：問題・メモ ---------- */
   function renderSide() {
     var o = actPage(); if (!o) return;
+    renderCurQ();
     var n = noteOf(o.file);
     $('sideTitle').textContent = 'p.' + label(o.i) + (view.spread === 2 ? (o.k ? '（右）' : '（左）') : '');
     $('memo').value = n.memo;
@@ -370,18 +462,21 @@
       (linked ? '<button class="del" data-del="' + id + '" title="このページから外す">外す</button>' : '<button class="add" data-add="' + id + '">＋ つなぐ</button>') +
       '</div><div class="t clip"><span class="q">' + esc(preview(t.q)) + '</span></div></div>';
   }
+  function linkQ(id, o, on) {
+    var n = noteOf(o.file), has = n.qids.indexOf(id) >= 0;
+    if (on === has) return;
+    n.qids = on ? n.qids.concat([id]) : n.qids.filter(function (x) { return x !== id; });
+    touch(o.file);
+    tellFrame({ type: 'link', op: on ? 'add' : 'del', l: [id, S.book.id, o.file, 'p.' + label(o.i)], name: S.book.name });
+    if (on) toast('ID ' + id + ' を p.' + label(o.i) + ' につなぎました');
+    renderSide();
+  }
   function cardClick(e) {
     var o = actPage(); if (!o) return;
     var add = e.target.closest('[data-add]'), del = e.target.closest('[data-del]'), t = e.target.closest('.t');
-    if (add) {
-      var id = Number(add.dataset.add), n = noteOf(o.file);
-      if (n.qids.indexOf(id) < 0) { n.qids.push(id); touch(o.file); }
-      toast('ID ' + id + ' を p.' + label(o.i) + ' につなぎました');
-      renderSide();
-    } else if (del) {
-      var id2 = Number(del.dataset.del), n2 = noteOf(o.file);
-      n2.qids = n2.qids.filter(function (x) { return x !== id2; }); touch(o.file); renderSide();
-    } else if (t) {
+    if (add) linkQ(Number(add.dataset.add), o, true);
+    else if (del) linkQ(Number(del.dataset.del), o, false);
+    else if (t) {
       var card = t.closest('.qc'), qid = Number(card.dataset.id), tx = Q.text.get(qid) || { q: '', a: '' };
       if (t.classList.toggle('clip')) { var a = card.querySelector('.a'); if (a) a.remove(); }
       else card.insertAdjacentHTML('beforeend', '<div class="a">' + esc(tx.a) + '</div>');
@@ -428,9 +523,89 @@
     noteOf(o.file).memo = $('memo').value; touch(o.file);
   });
 
+  /* ---------- 左に問題集（パソコンだけ）。右のテキストは勝手に動かさない ---------- */
+  function wide() { return window.innerWidth >= 1000; }
+  function tellFrame(msg) { var f = $('qFrame'); if (view.split && f.contentWindow) try { msg.sms = 1; f.contentWindow.postMessage(msg, location.origin); } catch (e) {} }
+  function applySplit() {
+    var on = !!view.split && wide();
+    $('qPane').hidden = !on; $('splitter').hidden = !on;
+    $('qPane').style.width = view.qw + 'px';
+    if (on && !$('qFrame').getAttribute('src')) $('qFrame').src = './';
+    if (!on) { S.curQ = null; }
+    $('thumbs').hidden = !view.thumbs;
+    renderCurQ(); layout();
+  }
+  $('qFrame').addEventListener('load', function () { tellFrame({ type: 'hello' }); });
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.origin !== location.origin || !d || !d.sms || e.source !== $('qFrame').contentWindow) return;
+    if (d.type === 'q') { S.curQ = d.id == null ? null : Number(d.id); renderCurQ(); }
+    else if (d.type === 'open') openPage(d.b, d.f);
+  });
+  // 本とページを開く（ほかの本なら本を替える）
+  async function openPage(b, f) {
+    if (!S.book || b !== S.book.id) {
+      if (!S.books.some(function (x) { return x.id === b; })) { toast('その本は「アプリ用」フォルダにありません'); return; }
+      flush(); $('bookSel').value = b; lsSet('sms.text.book', b);
+      await openBook(b, null);
+    }
+    var i = S.book.pages.findIndex(function (p) { return p[0] === f; });
+    if (i >= 0) go(i);
+  }
+  // この本で、その問題とつないだページ
+  function pagesOf(id) {
+    var out = [];
+    if (!S.book) return out;
+    S.book.pages.forEach(function (p, i) { var n = S.notes[p[0]]; if (n && n.qids.indexOf(id) >= 0) out.push(i); });
+    return out;
+  }
+  function renderCurQ() {
+    var box = $('curQ'), o = actPage();
+    if (S.curQ == null || !view.split || !o) { box.hidden = true; return; }
+    var id = S.curQ, m = Q.byId.get(id), t = Q.text.get(id), on = noteOf(o.file).qids.indexOf(id) >= 0, pages = pagesOf(id);
+    box.hidden = false;
+    box.innerHTML = '<div class="h"><b>解いている問題 ID ' + id + '</b><span>' + esc(m ? m.l || '' : '') + '</span></div>' +
+      (t ? '<div class="t">' + esc(preview(t.q)) + '</div>' : '') +
+      '<div class="btns">' + (on
+        ? '<span>✓ p.' + label(o.i) + ' につないであります</span><button class="off" data-cq="off">外す</button>'
+        : '<button class="main" data-cq="on" title="キーボードの L でも同じ">＋ この p.' + label(o.i) + ' につなぐ</button>') + '</div>' +
+      (pages.filter(function (i) { return i !== o.i; }).length ? '<div class="btns" style="margin-top:6px">つないだページ：' + pages.filter(function (i) { return i !== o.i; }).map(function (i) {
+        return '<button data-jump="' + i + '">p.' + label(i) + ' へ</button>';
+      }).join('') + '</div>' : '');
+  }
+  $('curQ').addEventListener('click', function (e) {
+    var b = e.target.closest('button'), o = actPage(); if (!b || !o || S.curQ == null) return;
+    if (b.dataset.cq) linkQ(S.curQ, o, b.dataset.cq === 'on');
+    else if (b.dataset.jump) go(Number(b.dataset.jump));
+  });
+  $('dlBtn').addEventListener('click', async function () {
+    if (!S.book) return;
+    var btn = this, files = S.book.pages.map(function (p) { return p[0]; }), need = [];
+    for (var i = 0; i < files.length; i++) if (!(await haveImg(files[i]))) need.push(files[i]);
+    if (!need.length) { toast('この本は全部 PC にしまってあります'); return; }
+    var total = need.length, got = 0, bad = 0;
+    btn.disabled = true;
+    var paint = function () { btn.textContent = '⬇ ' + got + ' / ' + total; };
+    paint();
+    await Promise.all(need.map(function (f) { return getImg(f).then(function () { got++; paint(); }, function () { bad++; }); }));
+    btn.disabled = false; btn.textContent = '⬇ 本をしまう';
+    toast(bad ? bad + ' ページ取れませんでした。もう一度押すと続きから' : 'この本を全部 PC にしまいました（これからはすぐ開きます）', 4000);
+  });
+  $('splitBtn').addEventListener('click', function () { view.split = view.split ? 0 : 1; paintBar(); applySplit(); });
+  $('thumbBtn').addEventListener('click', function () { view.thumbs = view.thumbs ? 0 : 1; paintBar(); applySplit(); });
+  $('splitter').addEventListener('pointerdown', function (e) {
+    var sp = this, x0 = e.clientX, w0 = view.qw;
+    sp.setPointerCapture(e.pointerId); sp.classList.add('drag'); document.body.classList.add('dragging');
+    function mv(ev) { view.qw = Math.max(320, Math.min(900, w0 + ev.clientX - x0)); $('qPane').style.width = view.qw + 'px'; }
+    function up() { sp.removeEventListener('pointermove', mv); sp.removeEventListener('pointerup', up); sp.classList.remove('drag'); document.body.classList.remove('dragging'); lsSet(VIEW_KEY, view); layout(); }
+    sp.addEventListener('pointermove', mv); sp.addEventListener('pointerup', up);
+  });
+
   /* ---------- 上の帯 ---------- */
   function paintBar() {
     $('spreadBtn').classList.toggle('on', view.spread === 2);
+    $('splitBtn').classList.toggle('on', !!view.split);
+    $('thumbBtn').classList.toggle('on', !!view.thumbs);
     $('fitBtn').textContent = view.fit === 'h' ? '↕ 高さ' : '↔ 幅';
     document.querySelectorAll('#tools [data-tool]').forEach(function (b) { b.classList.toggle('on', b.dataset.tool === view.tool); });
     $('fillBtn').classList.toggle('on', !!view.fill);
@@ -493,6 +668,9 @@
     var tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+    if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && S.curQ != null && actPage()) { // 解いている問題を、このページにつなぐ／外す
+      var o = actPage(); linkQ(S.curQ, o, noteOf(o.file).qids.indexOf(S.curQ) < 0); return;
+    }
     if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); go(S.idx + view.spread); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(S.idx - view.spread); }
   });
@@ -501,7 +679,7 @@
 
   /* ---------- はじめ ---------- */
   async function start() {
-    paintBar(); paintSave();
+    paintBar(); paintSave(); applySplit();
     if (!gasUrl()) {
       $('pages').innerHTML = '<div class="msg">接続先がまだありません。<br>先に <a href="./">問題集</a> の［設定］で接続先（GAS の URL）を入れてください。この PC で一度入れれば、テキストの画面も同じものを使います。</div>';
       return;

@@ -1,7 +1,7 @@
 /* 司法書士スマホ学習：画面と出題・同期 */
 (function () {
   'use strict';
-  var APP_VERSION = '1.9.0';
+  var APP_VERSION = '1.10.0';
   var GAS_PAT = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
   var URL_KEY = 'sms.url', FS_KEY = 'sms.fs', RESUME_KEY = 'sms.resume';
   var PAGE = 500, LIST_STEP = 50;
@@ -13,6 +13,8 @@
   var goalDaily = {}; // 日ごとの 10問達成の回数（10・20・30 問目でそれぞれ 1 回）
   var DASH_KEY = 'sms.dash';
   var textLinks = { at: 0, links: [], books: {} }, textById = new Map(); // テキスト（基本書）のページとのリンク
+  var EMBED = window.parent !== window; // PC のテキスト画面の左に入っているとき
+  function tellParent(msg) { if (EMBED) try { msg.sms = 1; window.parent.postMessage(msg, location.origin); } catch (e) {} }
   var grading = false, gradeSeq = 0; // ○×の処理中（二度押しを止める）
   var LAUNCH_KEY = 'sms.launch', LAUNCH_GOAL = 10, LAUNCH_AWAY = 5 * 60000; // 5 分以上離れたら、次は 0 から
   var launch = { n: 0, away: 0 }; // 立ち上げてから解いた数
@@ -183,6 +185,7 @@
     var sub = view === 'study' || view === 'edit' || view === 'conflict';
     S.view = view;
     if (!sub) S.tab = view;
+    if (view !== 'study') tellParent({ type: 'q', id: null });
     $('title').textContent = TITLES[view] || '';
     $('backBtn').hidden = !sub;
     $('tabs').hidden = sub;
@@ -427,6 +430,7 @@
       '<div class="actions" id="actions"><button class="btn primary" data-act="reveal">答えを見る</button></div></div>';
     main.scrollTop = 0;
     saveResume();
+    tellParent({ type: 'q', id: id });
   }
   /* テキストのページ（PC のテキスト画面でつないだもの） */
   function indexTextLinks() {
@@ -443,6 +447,19 @@
       return '<a href="text.html#b=' + encodeURIComponent(l[1]) + '&f=' + encodeURIComponent(l[2]) + '" target="_blank" rel="noopener">📖 ' + esc(name) + ' ' + esc(l[3] || '') + '</a>';
     }).join('') + '</div>';
   }
+  // PC のテキスト画面から：つないだ・外した（同期を待たずに 📖 を出し直す）
+  window.addEventListener('message', function (e) {
+    var d = e.data;
+    if (e.origin !== location.origin || !d || !d.sms) return;
+    if (d.type === 'link' && d.l) {
+      var key = d.l.slice(0, 3).join('|');
+      textLinks.links = (textLinks.links || []).filter(function (l) { return l.slice(0, 3).join('|') !== key; });
+      if (d.op === 'add') textLinks.links.push(d.l);
+      if (d.name) textLinks.books[d.l[1]] = d.name;
+      kvSet('textLinks', textLinks); indexTextLinks();
+      var box = $('tLinks'); if (box && S.view === 'study' && S.curId != null) box.innerHTML = textLinksHtml(S.curId);
+    } else if (d.type === 'hello' && S.view === 'study') tellParent({ type: 'q', id: S.curId });
+  });
   async function refreshTextLinks() {
     var j = await api({ action: 'textLinks' });
     textLinks = { at: Date.now(), links: j.links || [], books: j.books || {} };
@@ -820,6 +837,12 @@
       if (confirm('端末の問題を入れ直しますか？')) sync(true, true);
     }
   };
+  document.addEventListener('click', function (e) { // テキスト画面の中では 📖 を右のテキストで開く
+    var a = EMBED && e.target.closest('.tLinks a'); if (!a) return;
+    e.preventDefault();
+    var h = new URLSearchParams(a.getAttribute('href').split('#')[1] || '');
+    tellParent({ type: 'open', b: h.get('b'), f: h.get('f') });
+  }, true);
   document.addEventListener('click', function (e) {
     var el = e.target.closest('[data-act]');
     if (el && !el.disabled && actions[el.dataset.act]) actions[el.dataset.act](el);

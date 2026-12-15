@@ -95,3 +95,35 @@ function textLinks_() {
   if (out.length) textBooks_().books.forEach(function (b) { books[b.id] = b.name; });
   return { ok: true, links: out, books: books };
 }
+
+/* 画像：ブラウザがドライブから直接読むのは Chrome に止められることがあるので、GAS が中身を渡す。
+ * 「アプリ用」の下の本のフォルダにある画像だけ（ほかのファイルは渡さない） */
+function textAllowed_() {
+  var it = textRoot_().getFolders(), ok = {};
+  while (it.hasNext()) ok[it.next().getId()] = 1;
+  return ok;
+}
+function textFile_(id, allowed) {
+  var f = DriveApp.getFileById(id), ps = f.getParents(), hit = false;
+  while (ps.hasNext()) if (allowed[ps.next().getId()]) hit = true;
+  if (!hit || !IMG_PAT.test(f.getName())) throw new Error('アプリ用の本の画像ではありません');
+  return f;
+}
+function textImg_(id) {
+  var f = textFile_(id, textAllowed_()), b = f.getBlob();
+  if (b.getContentType() === 'image/png') { try { b = b.getAs('image/jpeg'); } catch (e) { /* そのまま */ } } // PNG は重いので JPEG に
+  return { ok: true, mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
+}
+/* 小さい画像（ページの一覧用）をまとめて */
+function textThumbs_(ids) {
+  var allowed = textAllowed_(), out = {};
+  String(ids || '').split(',').slice(0, 40).forEach(function (id) {
+    if (!id) return;
+    try {
+      var t = textFile_(id, allowed).getThumbnail();
+      if (t) out[id] = Utilities.base64Encode(t.getBytes());
+    } catch (e) { /* 読めないものは飛ばす */ }
+  });
+  return { ok: true, th: out };
+}
+

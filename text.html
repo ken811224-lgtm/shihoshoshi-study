@@ -171,6 +171,8 @@
 <body>
 <header class="tbar">
   <a class="home" href="./" title="問題集へ">◀ 問題集</a>
+  <button id="splitBtn" class="pcOnly" title="左に問題集を並べる（パソコンの広い画面だけ）">📝 問題と並べる</button>
+  <button id="thumbBtn" title="ページの一覧を出す／しまう">≡ 一覧</button>
   <select id="bookSel" title="本"></select>
   <span class="nav">
     <button id="prevBtn" title="前のページ（←）">◀</button>
@@ -180,6 +182,7 @@
   <span class="grp">
     <button id="spreadBtn" title="1 ページ／見開き">見開き</button>
     <button id="fitBtn" title="高さに合わせる／幅に合わせる">↕ 高さ</button>
+    <button id="dlBtn" title="この本の全部のページを PC にしまう（通読のときに待たない。1 冊 数分）">⬇ 本をしまう</button>
   </span>
   <span class="grp tools" id="tools">
     <button data-tool="none" title="印を付けない（定規を動かすだけ）">👆</button>
@@ -195,9 +198,12 @@
   <span id="saveState" class="save muted"></span>
 </header>
 <div class="body">
+  <div class="qPane" id="qPane" hidden><iframe id="qFrame" title="問題集"></iframe></div>
+  <div class="splitter" id="splitter" hidden title="ドラッグで幅を変える"></div>
   <aside class="thumbs" id="thumbs"></aside>
   <main id="pages" class="pages"></main>
   <aside class="side" id="side">
+    <div id="curQ" class="curQ" hidden></div>
     <div class="sideHead"><b id="sideTitle">―</b>
       <button id="pgFixBtn" class="link" title="この画像の本のページ番号を直す">ページ番号を直す</button></div>
     <div id="pgFix" class="pgFix" hidden>この画像は本の p.<input id="pgFixIn" inputmode="numeric" size="5"> <button id="pgFixOk">決める</button> <button id="pgFixDel" class="link">目印を消す</button>
