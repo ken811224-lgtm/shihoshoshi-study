@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14532d">
+<title>テキスト｜司法書士学習</title>
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="text.css">
+<!--@@印の道具 ここから-->
+<script>
+/* 共通部品 HTML_印の道具 1.2（2026-12-12：1.1 SVG で描くツール用の svg()、1.2 定規の真ん中はいつもつまめる）
+   画像に印を付ける HTML ツールに、どれも同じ形で入れる道具：
+   ・📏 定規：画像の上に出す動かせる定規。縁の近くからペン・蛍光ペン・線・矢印を引くと、縁に沿ってまっすぐ
+   ・🧽 消しゴム：なぞった所にかかった印を、1 つずつ丸ごと消す（画像そのものは消えない）
+   ・■ 中を塗る：丸・四角の中を、枠と同じ色で塗る（印に f:1 を付ける。描くのはツールの drawMark）
+   座標はすべて「画像の点（px）」。sc は 画面の点 ÷ 画像の点（画面で 10 点＝画像で 10/sc 点）。 */
+(function () {
+  'use strict';
+  const D2R = Math.PI / 180;
+
+  /* ---------- 定規 ---------- */
+  function Ruler() {
+    this.on = false; this.x = 0; this.y = 0; this.a = 0; this.len = 600; this.h = 60; this.drag = null;
+  }
+  // 画像の大きさに合わせて真ん中に置く（開くたびに呼ぶ。角度は前のまま）
+  Ruler.prototype.place = function (W, H) {
+    this.len = Math.round(Math.min(W, H * 2) * 0.7); this.h = Math.max(24, Math.round(Math.max(W, H) / 18));
+    this.x = W / 2; this.y = H / 2;
+  };
+  Ruler.prototype.toLocal = function (p) {   // 定規の真ん中が 0、長さの向きが u、幅の向きが v
+    const c = Math.cos(this.a * D2R), s = Math.sin(this.a * D2R), dx = p.x - this.x, dy = p.y - this.y;
+    return { u: dx * c + dy * s, v: -dx * s + dy * c };
+  };
+  Ruler.prototype.toImg = function (u, v) {
+    const c = Math.cos(this.a * D2R), s = Math.sin(this.a * D2R);
+    return { x: this.x + u * c - v * s, y: this.y + u * s + v * c };
+  };
+  Ruler.prototype.rotPt = function (sc) { return this.toImg(this.len / 2 + 16 / sc, 0); };
+  // 'rot'（回す丸）・'body'（つまんで動かす）・null
+  Ruler.prototype.hit = function (p, sc) {
+    if (!this.on) return null;
+    const r = this.rotPt(sc); if (Math.hypot(p.x - r.x, p.y - r.y) <= 14 / sc) return 'rot';
+    const l = this.toLocal(p), t = this.tin(sc);
+    return Math.abs(l.u) <= this.len / 2 && Math.abs(l.v) <= this.h / 2 - t ? 'body' : null;
+  };
+  // 縁から内側の「縁から描く」幅：画面で 12 点まで。ただし定規の幅の 3 割まで（真ん中はいつも「つまんで動かす」所）
+  Ruler.prototype.tin = function (sc) { return Math.min(12 / sc, this.h * 0.3); };
+  // 縁の近く（外側は画面で 12 点まで・内側は tin まで）なら、どちらの縁か（-1＝上・1＝下）
+  Ruler.prototype.snap = function (p, sc) {
+    if (!this.on) return null;
+    const l = this.toLocal(p), to = 12 / sc, ti = this.tin(sc), hh = this.h / 2;
+    if (Math.abs(l.u) > this.len / 2 + to) return null;
+    if (l.v >= -hh - to && l.v <= -hh + ti) return -1;
+    if (l.v <= hh + to && l.v >= hh - ti) return 1;
+    return null;
+  };
+  // その縁の線の上へ寄せた点（線の太さの半分だけ外へ出すと、縁にぴったり付く）
+  Ruler.prototype.project = function (p, edge, lw) {
+    const l = this.toLocal(p);
+    return this.toImg(l.u, edge * (this.h / 2 + (lw || 0) / 2));
+  };
+  Ruler.prototype.startDrag = function (p, mode) { this.drag = { mode, ox: p.x - this.x, oy: p.y - this.y }; };
+  Ruler.prototype.moveDrag = function (p, shift) {
+    const d = this.drag; if (!d) return false;
+    if (d.mode === 'body') { this.x = p.x - d.ox; this.y = p.y - d.oy; }
+    else {
+      let a = Math.atan2(p.y - this.y, p.x - this.x) / D2R;
+      a = shift ? Math.round(a / 15) * 15 : Math.round(a);
+      this.a = ((a % 360) + 360) % 360;
+    }
+    return true;
+  };
+  Ruler.prototype.endDrag = function () { const had = !!this.drag; this.drag = null; return had; };
+  // 定規の上でホイール：1° ずつ（Shift で 15° ずつ）回す
+  Ruler.prototype.wheel = function (p, dy, shift, sc) {
+    if (!this.hit(p, sc)) return false;
+    const st = shift ? 15 : 1; let a = this.a + (dy > 0 ? st : -st);
+    if (shift) a = Math.round(a / 15) * 15;
+    this.a = ((a % 360) + 360) % 360; return true;
+  };
+  // 画面に出すだけ（保存する画像には入らない）。目盛りは画面の見やすさで、数字は 10 目盛りごとの点（px）
+  Ruler.prototype.draw = function (g, sc) {
+    if (!this.on) return;
+    const u = 1 / sc, L = this.len, H = this.h;
+    g.save();
+    g.translate(this.x, this.y); g.rotate(this.a * D2R);
+    g.fillStyle = 'rgba(255,248,214,.78)'; g.strokeStyle = 'rgba(120,90,0,.9)'; g.lineWidth = 1.5 * u;
+    g.fillRect(-L / 2, -H / 2, L, H); g.strokeRect(-L / 2, -H / 2, L, H);
+    // 目盛り：画面で 8 点以上あく、1・2・5 × 10^n の間隔
+    let step = 1; const want = 8 * u;
+    for (const m of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) { if (m >= want) { step = m; break; } }
+    g.strokeStyle = 'rgba(60,40,0,.9)'; g.lineWidth = 1 * u; g.fillStyle = 'rgba(60,40,0,.95)';
+    g.font = (10 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (let i = 0, v = 0; v <= L + 0.01; i++, v = i * step) {
+      const x = -L / 2 + v, big = i % 10 === 0, mid = i % 5 === 0, tl = (big ? 14 : mid ? 10 : 6) * u;
+      g.beginPath(); g.moveTo(x, -H / 2); g.lineTo(x, -H / 2 + tl); g.moveTo(x, H / 2); g.lineTo(x, H / 2 - tl); g.stroke();
+      if (big && H * sc >= 40 && i > 0 && v < L - 20 * u) g.fillText(String(Math.round(v)), x, 0);
+    }
+    g.textAlign = 'left'; g.font = 'bold ' + (11 * u) + 'px sans-serif';
+    if (H * sc >= 40) g.fillText(Math.round(this.a) + '°', -L / 2 + 6 * u, 0);
+    g.restore();
+    // 回す丸
+    const r = this.rotPt(sc);
+    g.save(); g.beginPath(); g.arc(r.x, r.y, 11 * u, 0, Math.PI * 2);
+    g.fillStyle = '#1f6fbf'; g.fill(); g.lineWidth = 2 * u; g.strokeStyle = '#fff'; g.stroke();
+    g.fillStyle = '#fff'; g.font = 'bold ' + (14 * u) + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('↻', r.x, r.y + u);
+    g.restore();
+  };
+
+  // SVG で描くツール用（同じ座標の <g> の中に入れる文字列）。fmt は目盛りの数字の書き方（例 v => v / 1000 + 'm'）
+  Ruler.prototype.svg = function (sc, fmt) {
+    if (!this.on) return '';
+    const u = 1 / sc, L = this.len, H = this.h, f = n => Math.round(n * 100) / 100;
+    let step = 1; const want = 8 * u;
+    for (const m of [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000]) { if (m >= want) { step = m; break; } }
+    let s = '<g class="mt-ruler" pointer-events="none" transform="translate(' + f(this.x) + ' ' + f(this.y) + ') rotate(' + f(this.a) + ')">' +
+      '<rect x="' + f(-L / 2) + '" y="' + f(-H / 2) + '" width="' + f(L) + '" height="' + f(H) + '" fill="rgba(255,248,214,.78)" stroke="rgba(120,90,0,.9)" stroke-width="' + f(1.5 * u) + '"/>';
+    let d = '', tx = '';
+    for (let i = 0, v = 0; v <= L + 1e-6; i++, v = i * step) {
+      const x = f(-L / 2 + v), big = i % 10 === 0, mid = i % 5 === 0, tl = (big ? 14 : mid ? 10 : 6) * u;
+      d += 'M' + x + ' ' + f(-H / 2) + 'v' + f(tl) + 'M' + x + ' ' + f(H / 2) + 'v' + f(-tl);
+      if (big && H * sc >= 40 && i > 0 && v < L - 20 * u) tx += '<text x="' + x + '" y="0" font-size="' + f(10 * u) + '" text-anchor="middle" dominant-baseline="middle" fill="#3c2800">' + (fmt ? fmt(Math.round(v * 1000) / 1000) : Math.round(v)) + '</text>';
+    }
+    s += '<path d="' + d + '" stroke="rgba(60,40,0,.9)" stroke-width="' + f(u) + '" fill="none"/>' + tx;
+    if (H * sc >= 40) s += '<text x="' + f(-L / 2 + 6 * u) + '" y="0" font-size="' + f(11 * u) + '" font-weight="bold" dominant-baseline="middle" fill="#3c2800">' + Math.round(this.a) + '°</text>';
+    s += '</g>';
+    const r = this.rotPt(sc);
+    s += '<g class="mt-ruler" pointer-events="none"><circle cx="' + f(r.x) + '" cy="' + f(r.y) + '" r="' + f(11 * u) + '" fill="#1f6fbf" stroke="#fff" stroke-width="' + f(2 * u) + '"/>' +
+      '<text x="' + f(r.x) + '" y="' + f(r.y + u) + '" font-size="' + f(14 * u) + '" font-weight="bold" text-anchor="middle" dominant-baseline="middle" fill="#fff">↻</text></g>';
+    return s;
+  };
+
+  /* ---------- 消しゴム：その点に印がかかっているか ----------
+     印の形：pen・hl は pts:[[x,y]...]、line・arrow は x1,y1,x2,y2、rect・oval は箱（f:1 なら中まで）、ほかは箱で判定。
+     box(m) は、ツールの「印の箱」を返す関数（{x,y,w,h}） */
+  function segDist(p, a, b) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy, t = L ? Math.max(0, Math.min(1, ((p.x - a[0]) * dx + (p.y - a[1]) * dy) / L)) : 0;
+    return Math.hypot(p.x - (a[0] + t * dx), p.y - (a[1] + t * dy));
+  }
+  function eraseHit(m, p, tol, box) {
+    const w = (m.lw || 0) / 2 + tol;
+    if (m.pts) { for (let i = 0; i < m.pts.length; i++) if (segDist(p, m.pts[i], m.pts[Math.min(i + 1, m.pts.length - 1)]) <= w) return true; return false; }
+    if (m.t === 'line' || m.t === 'arrow') return segDist(p, [m.x1, m.y1], [m.x2, m.y2]) <= w;
+    const b = box(m);
+    if (m.t === 'rect') {
+      if (p.x < b.x - w || p.x > b.x + b.w + w || p.y < b.y - w || p.y > b.y + b.h + w) return false;
+      if (m.f) return true;
+      return Math.abs(p.x - b.x) <= w || Math.abs(p.x - b.x - b.w) <= w || Math.abs(p.y - b.y) <= w || Math.abs(p.y - b.y - b.h) <= w;
+    }
+    if (m.t === 'oval') {
+      const rx = Math.max(1, b.w / 2), ry = Math.max(1, b.h / 2), nx = (p.x - b.x - rx) / rx, ny = (p.y - b.y - ry) / ry, d = Math.sqrt(nx * nx + ny * ny);
+      return m.f ? d <= 1 + w / Math.min(rx, ry) : Math.abs(d - 1) * Math.min(rx, ry) <= w;
+    }
+    return p.x >= b.x - tol && p.x <= b.x + b.w + tol && p.y >= b.y - tol && p.y <= b.y + b.h + tol;
+  }
+  // なぞった点にかかった印を消す。消したら true（元に戻す用の控えは、ツールが最初の 1 回だけ取る）
+  function erase(marks, p, tol, box, before) {
+    let gone = false;
+    for (let i = marks.length - 1; i >= 0; i--) if (eraseHit(marks[i], p, tol, box)) { if (!gone && before) before(); marks.splice(i, 1); gone = true; }
+    return gone;
+  }
+  // 消しゴムのマウスの形（丸）
+  const ERASER_CURSOR = 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="9" fill="rgba(255,255,255,.5)" stroke="#000" stroke-width="1.5"/></svg>') + '") 12 12, crosshair';
+
+  window.MarkTools = { VER: '1.2', Ruler, eraseHit, erase, segDist, ERASER_CURSOR };
+})();
+</script>
+<!--@@印の道具 ここまで-->
+</head>
+<body>
+<header class="tbar">
+  <a class="home" href="./" title="問題集へ">◀ 問題集</a>
+  <select id="bookSel" title="本"></select>
+  <span class="nav">
+    <button id="prevBtn" title="前のページ（←）">◀</button>
+    <label class="pg">p.<input id="pgIn" inputmode="numeric" title="ページ番号を入れて Enter"></label><span id="pgInfo" class="muted"></span>
+    <button id="nextBtn" title="次のページ（→）">▶</button>
+  </span>
+  <span class="grp">
+    <button id="spreadBtn" title="1 ページ／見開き">見開き</button>
+    <button id="fitBtn" title="高さに合わせる／幅に合わせる">↕ 高さ</button>
+  </span>
+  <span class="grp tools" id="tools">
+    <button data-tool="none" title="印を付けない（定規を動かすだけ）">👆</button>
+    <button data-tool="hl" title="蛍光ペン">🖍 蛍光ペン</button>
+    <button data-tool="pen" title="ペン">✏ ペン</button>
+    <button data-tool="rect" title="四角">▭ 四角</button>
+    <button id="fillBtn" title="四角の中を塗る">■ 中を塗る</button>
+    <button data-tool="eraser" title="消しゴム：なぞった印を消す">🧽 消しゴム</button>
+    <button id="rulerBtn" title="定規：縁に沿ってまっすぐ引ける">📏 定規</button>
+    <button id="undoBtn" title="元に戻す（Ctrl+Z）">↶</button>
+  </span>
+  <span class="grp" id="colors"></span>
+  <span id="saveState" class="save muted"></span>
+</header>
+<div class="body">
+  <aside class="thumbs" id="thumbs"></aside>
+  <main id="pages" class="pages"></main>
+  <aside class="side" id="side">
+    <div class="sideHead"><b id="sideTitle">―</b>
+      <button id="pgFixBtn" class="link" title="この画像の本のページ番号を直す">ページ番号を直す</button></div>
+    <div id="pgFix" class="pgFix" hidden>この画像は本の p.<input id="pgFixIn" inputmode="numeric" size="5"> <button id="pgFixOk">決める</button> <button id="pgFixDel" class="link">目印を消す</button>
+      <div class="note">ここから後ろのページも、次の目印（📍）まで 1 ずつ数えて直ります。</div></div>
+    <section>
+      <h3>このページの問題 <span id="qCount" class="muted"></span></h3>
+      <div id="qLinked" class="qList"></div>
+      <div class="qFind">
+        <input id="qSearch" type="search" placeholder="問題を探す（ID・言葉、空白で区切る）">
+        <select id="qSubj"></select>
+        <select id="qLarge"></select>
+      </div>
+      <div id="qResult" class="qList"></div>
+    </section>
+    <section>
+      <h3>メモ</h3>
+      <textarea id="memo" rows="7" placeholder="このページのメモ（自動で保存）"></textarea>
+    </section>
+  </aside>
+</div>
+<div id="toast" role="status"></div>
+<script src="text.js"></script>
+</body>
+</html>
