@@ -2,10 +2,10 @@
  * 画像は Google ドライブの「アプリ用」フォルダ（TEXT_ROOT_ID。Local.js に置き GitHub には出さない）の中、
  * 本ごとのフォルダに 1 ページ 1 枚で入れる。画像そのものは送らず、ファイル ID だけ返す
  * （画面はログインしたブラウザでドライブから直接読む＝本人しか見られない）。
- * 印・メモ・問題とのリンクは専用シートの「T_テキスト」に 1 ページ 1 行で置く。
+ * 印・メモ・問題とのリンク・既読（読んだ日時を , 区切り）は専用シートの「T_テキスト」に 1 ページ 1 行で置く。
  */
 var TEXT_SHEET = 'T_テキスト';
-var TEXT_HEAD = ['本ID', 'ファイルID', '画像名', '印', 'メモ', '問題ID', '更新時刻', 'ページ'];
+var TEXT_HEAD = ['本ID', 'ファイルID', '画像名', '印', 'メモ', '問題ID', '更新時刻', 'ページ', '既読'];
 var IMG_PAT = /\.(png|jpe?g|webp|gif|heic)$/i;
 
 function textRoot_() {
@@ -22,7 +22,7 @@ function textSheet_() {
   }
   if (sh.getLastColumn() < TEXT_HEAD.length) {
     sh.getRange(1, 1, 1, TEXT_HEAD.length).setValues([TEXT_HEAD]);
-    sh.getRange(1, 8, sh.getMaxRows(), 1).setNumberFormat('@');
+    sh.getRange(1, 8, sh.getMaxRows(), 2).setNumberFormat('@');
   }
   return sh;
 }
@@ -52,7 +52,7 @@ function textBook_(bookId) {
   if (last > 1) {
     sh.getRange(2, 1, last - 1, TEXT_HEAD.length).getValues().forEach(function (r) {
       if (String(r[0]) !== bookId) return;
-      notes[String(r[1])] = { marks: String(r[3] || ''), memo: String(r[4] || ''), qids: String(r[5] || ''), ts: Number(r[6]) || 0 };
+      notes[String(r[1])] = { marks: String(r[3] || ''), memo: String(r[4] || ''), qids: String(r[5] || ''), ts: Number(r[6]) || 0, reads: String(r[8] || '') };
     });
   }
   return { ok: true, name: folder.getName(), pages: pages, notes: notes };
@@ -72,7 +72,7 @@ function textSave_(items) {
       if (marks.length > 49000) throw new Error('印が多すぎて 1 ページに入りません（' + it.name + '）');
       var key = it.book + '|' + it.file, row = rowOf[key], ts = Number(it.ts) || Date.now();
       if (row && Number(tsCol[row - 2] && tsCol[row - 2][0]) > ts) { saved.push(it.file); return; }
-      var vals = [[it.book, it.file, String(it.name || ''), marks, String(it.memo || ''), String(it.qids || ''), ts, String(it.label || '')]];
+      var vals = [[it.book, it.file, String(it.name || ''), marks, String(it.memo || ''), String(it.qids || ''), ts, String(it.label || ''), String(it.reads || '')]];
       if (!row) { row = sh.getLastRow() + 1; rowOf[key] = row; }
       sh.getRange(row, 1, 1, TEXT_HEAD.length).setValues(vals);
       saved.push(it.file);

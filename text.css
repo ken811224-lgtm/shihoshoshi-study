@@ -88,3 +88,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .curQ button.main { background: var(--accent); color: #fff; font-weight: 700; }
 .curQ button.off { border-color: var(--line); color: var(--ng); }
 .curQ .note { margin-top: 4px; }
+
+/* 既読 */
+.th .rd { position: absolute; top: 4px; left: 4px; font-size: 10px; background: #1d4ed8; color: #fff; border-radius: 8px; padding: 0 4px; font-style: normal; }
+.reads { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin: 6px 0 4px; background: #f6f8ff; }
+.readTop { display: flex; align-items: center; gap: 12px; font-size: 14px; }
+.readTop b { font-size: 20px; color: #1d4ed8; }
+.readBtn { border: 0; background: #1d4ed8; color: #fff; font-weight: 700; font-size: 15px; border-radius: 7px; padding: 7px 16px; cursor: pointer; }
+.readBtn:active { transform: translateY(1px); }
+.readList { list-style: none; margin: 6px 0 0; padding: 0; max-height: 150px; overflow-y: auto; font-size: 12px; }
+.readList li { display: flex; align-items: center; gap: 8px; padding: 2px 0; border-bottom: 1px dotted var(--line); }
+.readList li span { color: var(--muted); min-width: 48px; }
+.readList li .del { margin-left: auto; border: 0; background: none; color: var(--ng); cursor: pointer; font-size: 13px; }
