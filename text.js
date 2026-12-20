@@ -3,7 +3,7 @@
  * 問題の文は、同じアドレスの問題集アプリが端末にしまったもの（IndexedDB）を読むだけ。 */
 (function () {
   'use strict';
-  var VER = '1.13.0';
+  var VER = '1.14.0';
   var URL_KEY = 'sms.url', PEND_KEY = 'sms.text.pending', POS_KEY = 'sms.text.pos', VIEW_KEY = 'sms.text.view';
   var BOOK_FILE = '_book';
   var COLORS = { hl: ['#ffe14d', '#8be28b', '#ff9ec4', '#8cc8ff'], pen: ['#d92d20', '#1d4ed8', '#111111', '#15803d'] };
@@ -664,11 +664,17 @@
     if (!files.length || !confirm('「' + S.book.name + '」の読んだ履歴を、' + files.length + ' ページ分ぜんぶ消して 0 回に戻しますか？\n（元に戻せません。印・メモは残ります。ほかの本はそのままです）')) return;
     resetReads(files); toast('この本の読んだ履歴を消しました（' + files.length + ' ページ）', 4000);
   });
+  // 記録したら ▶ と同じように次へ進む。見開きで左を読んだときは、先に右のページを選ぶ（右を飛ばさない）
+  var readAt = 0;
   function addRead() {
     var o = actPage(); if (!o) return;
+    if (Date.now() - readAt < 500) return; // 二度押しで次のページまで「読んだ」にしない
+    readAt = Date.now();
     var n = noteOf(o.file);
     n.reads.push(nowStr()); touch(o.file); paintFilter(); renderReads(o);
     toast('p.' + label(o.i) + '：' + n.reads.length + ' 回目を記録しました');
+    var right = S.shown[o.k + 1];
+    if (right && inFilter(right.i)) setActive(right.k); else step(1);
   }
   $('readBtn').addEventListener('click', addRead);
   $('readList').addEventListener('click', function (e) {
@@ -902,7 +908,7 @@
     if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && S.curQ != null && actPage()) { // 解いている問題を、このページにつなぐ／外す
       var o = actPage(); linkQ(S.curQ, o, noteOf(o.file).qids.indexOf(S.curQ) < 0); return;
     }
-    if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) { addRead(); return; }
+    if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) { if (!e.repeat) addRead(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
   });
