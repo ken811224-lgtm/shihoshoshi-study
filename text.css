@@ -90,6 +90,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .curQ .note { margin-top: 4px; }
 
 /* 既読 */
+.tbar #readSel { max-width: 190px; }
+.tbar #readSel.on { background: #fde68a; font-weight: 700; }
+.th.off:not(.cur) { display: none; }
+.readReset { margin-top: 6px; font-size: 11px; color: var(--muted); text-align: right; }
+.readReset .link { font-size: 11px; color: var(--ng); margin-left: 8px; }
+.readReset .link:disabled { color: var(--muted); opacity: .6; cursor: default; text-decoration: none; }
 .th .rd { position: absolute; top: 4px; left: 4px; font-size: 10px; background: #1d4ed8; color: #fff; border-radius: 8px; padding: 0 4px; font-style: normal; }
 .reads { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin: 6px 0 4px; background: #f6f8ff; }
 .readTop { display: flex; align-items: center; gap: 12px; font-size: 14px; }

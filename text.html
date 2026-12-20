@@ -178,6 +178,7 @@
     <button id="prevBtn" title="前のページ（←）">◀</button>
     <label class="pg">p.<input id="pgIn" inputmode="numeric" title="ページ番号を入れて Enter"></label><span id="pgInfo" class="muted"></span>
     <button id="nextBtn" title="次のページ（→）">▶</button>
+    <select id="readSel" title="読んだ回数でページを絞る。◀ ▶（← →）と左の一覧が、その回数のページだけになる"></select>
   </span>
   <span class="grp">
     <button id="spreadBtn" title="1 ページ／見開き">見開き</button>
@@ -213,6 +214,7 @@
         <span>既読 <b id="readCount">0</b> 回</span></div>
       <div id="readBook" class="note"></div>
       <ul id="readList" class="readList"></ul>
+      <div class="readReset">履歴を消す：<button id="resetPage" class="link">このページ</button><button id="resetBook" class="link">この本ぜんぶ</button></div>
     </section>
     <section>
       <h3>このページの問題 <span id="qCount" class="muted"></span></h3>

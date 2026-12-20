@@ -3,7 +3,7 @@
  * 問題の文は、同じアドレスの問題集アプリが端末にしまったもの（IndexedDB）を読むだけ。 */
 (function () {
   'use strict';
-  var VER = '1.11.0';
+  var VER = '1.12.0';
   var URL_KEY = 'sms.url', PEND_KEY = 'sms.text.pending', POS_KEY = 'sms.text.pos', VIEW_KEY = 'sms.text.view';
   var BOOK_FILE = '_book';
   var COLORS = { hl: ['#ffe14d', '#8be28b', '#ff9ec4', '#8cc8ff'], pen: ['#d92d20', '#1d4ed8', '#111111', '#15803d'] };
@@ -113,7 +113,7 @@
     return j;
   }
 
-  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1 }, lsGet(VIEW_KEY, {}));
+  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1, rf: '' }, lsGet(VIEW_KEY, {}));
   var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [], curQ: null };
   var RULER = new MarkTools.Ruler(); RULER.file = null;
 
@@ -165,6 +165,7 @@
     paintThumbDot(file);
   }
   async function flush() {
+    clearTimeout(saveTimer); saveTimer = 0;
     var keys = Object.keys(pending);
     if (saving || !keys.length || !gasUrl()) { paintSave(); return; }
     saving = true; paintSave();
@@ -217,7 +218,7 @@
     var idx = want != null ? want : (pos[id] || 0);
     S.idx = Math.max(0, Math.min(idx, S.book.pages.length - 1));
     S.undo = [];
-    renderThumbs(); go(S.idx, true);
+    renderThumbs(); paintFilter(); go(S.idx, true);
     flush();
   }
   /* ページ番号：直したページ（目印）から後ろは、そこから 1 ずつ数える。目印より前は 画像の番号のまま */
@@ -250,6 +251,7 @@
       });
     }, { root: $('thumbs') });
     $('thumbs').querySelectorAll('.th').forEach(function (b) { IMG.obs.observe(b); });
+    filterThumbs();
   }
   function dotHtml(file) {
     var n = S.notes[file]; if (!n) return '';
@@ -264,6 +266,47 @@
   $('thumbs').addEventListener('click', function (e) {
     var b = e.target.closest('.th'); if (!b) return;
     go(Number(b.dataset.i));
+  });
+
+  /* ---------- 読んだ回数で絞る（view.rf：''＝すべて、'=0'＝ちょうど 0 回、'<2'＝2 回以下） ---------- */
+  function readsAt(i) { var n = S.notes[S.book.pages[i][0]]; return n ? n.reads.length : 0; }
+  function fits(c, rf) { var v = Number(rf.slice(1)); return !rf || (rf.charAt(0) === '<' ? c <= v : c === v); }
+  function inFilter(i) { return fits(readsAt(i), view.rf); }
+  function filterName(rf) { return rf === '=0' ? 'まだ読んでいない' : rf.slice(1) + (rf.charAt(0) === '<' ? ' 回以下' : ' 回読んだ'); }
+  function paintFilter() {
+    var counts = S.book.pages.map(function (p, i) { return readsAt(i); }), max = Math.max.apply(null, counts.concat([0])), opts = ['=0'], v;
+    for (v = 1; v <= max; v++) if (counts.indexOf(v) >= 0) opts.push('=' + v);
+    for (v = 1; v < max; v++) if (counts.indexOf(v) >= 0) opts.push('<' + v);
+    if (view.rf && opts.indexOf(view.rf) < 0) opts.push(view.rf);
+    $('readSel').innerHTML = '<option value="">すべてのページ</option>' + opts.map(function (rf) {
+      return '<option value="' + esc(rf) + '">' + filterName(rf) + '（' + counts.filter(function (c) { return fits(c, rf); }).length + '）</option>';
+    }).join('');
+    $('readSel').value = view.rf; $('readSel').classList.toggle('on', !!view.rf);
+    filterThumbs();
+  }
+  function filterThumbs() {
+    $('thumbs').querySelectorAll('.th').forEach(function (b) { b.classList.toggle('off', !inFilter(Number(b.dataset.i))); });
+  }
+  // from から dir の向きに、絞り込みに合う最初のページ（なければ -1）
+  function findPage(from, dir) {
+    for (var i = from; i >= 0 && i < S.book.pages.length; i += dir) if (inFilter(i)) return i;
+    return -1;
+  }
+  function step(dir) {
+    if (!S.book) return;
+    if (!view.rf) { go(S.idx + dir * view.spread); return; }
+    var i = findPage(dir > 0 ? S.idx + view.spread : S.idx - 1, dir);
+    if (i < 0) { toast((dir > 0 ? 'この先' : 'この前') + 'に「' + filterName(view.rf) + '」ページはありません'); return; }
+    if (dir < 0 && view.spread === 2 && i > 0 && inFilter(i - 1)) i--;
+    go(i);
+  }
+  $('readSel').addEventListener('change', function () {
+    view.rf = this.value; lsSet(VIEW_KEY, view); this.blur(); // ← → がすぐ効くように
+    if (!S.book) return;
+    paintFilter();
+    if (inFilter(S.idx)) return;
+    var i = findPage(S.idx, 1); if (i < 0) i = findPage(S.idx, -1);
+    if (i < 0) toast('「' + filterName(view.rf) + '」ページはありません'); else go(i);
   });
 
   /* ---------- ページの表示 ---------- */
@@ -284,7 +327,7 @@
       if (b) { b.classList.add('cur'); if (k === 0) b.scrollIntoView({ block: 'nearest' }); }
     }
     // 先読み
-    for (var j = 1; j <= sp * 2 + 2; j++) if (i + sp - 1 + j < n) getImg(S.book.pages[i + sp - 1 + j][0]).catch(function () {});
+    for (var j = 0, a = i + sp - 1; j < sp * 2 + 2 && (a = findPage(a + 1, 1)) >= 0; j++) getImg(S.book.pages[a][0]).catch(function () {});
     if (i > 0) getImg(S.book.pages[i - 1][0]).catch(function () {});
     renderSide();
   }
@@ -469,11 +512,29 @@
     $('readList').innerHTML = r.length ? r.map(function (t, i) { return { t: t, i: i }; }).reverse().map(function (x, k) {
       return '<li><span>' + (r.length - k) + ' 回目</span>' + esc(x.t) + '<button class="del" data-rd="' + x.i + '" title="この 1 回を消す">×</button></li>';
     }).join('') : '<li class="note">まだ読んでいません。読み終えたら［✓ 読んだ］を押します（キーボードの R でも）。</li>';
+    $('resetPage').disabled = !r.length; $('resetBook').disabled = !done;
   }
+  // 履歴をまとめて消す（印・メモ・問題とのつながりは残す）
+  function resetReads(files) {
+    files.forEach(function (f) { noteOf(f).reads = []; touch(f); });
+    paintFilter(); renderReads(actPage());
+  }
+  $('resetPage').addEventListener('click', function () {
+    var o = actPage(); if (!o) return;
+    var c = noteOf(o.file).reads.length;
+    if (!c || !confirm('p.' + label(o.i) + ' の読んだ履歴 ' + c + ' 回分を消して 0 回に戻しますか？\n（元に戻せません。印・メモは残ります）')) return;
+    resetReads([o.file]); toast('p.' + label(o.i) + ' を 0 回に戻しました');
+  });
+  $('resetBook').addEventListener('click', function () {
+    if (!S.book || !actPage()) return;
+    var files = S.book.pages.map(function (p) { return p[0]; }).filter(function (f) { return S.notes[f] && S.notes[f].reads.length; });
+    if (!files.length || !confirm('「' + S.book.name + '」の読んだ履歴を、' + files.length + ' ページ分ぜんぶ消して 0 回に戻しますか？\n（元に戻せません。印・メモは残ります。ほかの本はそのままです）')) return;
+    resetReads(files); toast('この本の読んだ履歴を消しました（' + files.length + ' ページ）', 4000);
+  });
   function addRead() {
     var o = actPage(); if (!o) return;
     var n = noteOf(o.file);
-    n.reads.push(nowStr()); touch(o.file); renderReads(o);
+    n.reads.push(nowStr()); touch(o.file); paintFilter(); renderReads(o);
     toast('p.' + label(o.i) + '：' + n.reads.length + ' 回目を記録しました');
   }
   $('readBtn').addEventListener('click', addRead);
@@ -481,7 +542,7 @@
     var b = e.target.closest('[data-rd]'), o = actPage(); if (!b || !o) return;
     var n = noteOf(o.file), i = Number(b.dataset.rd);
     if (!confirm(n.reads[i] + ' の記録を消しますか？')) return;
-    n.reads.splice(i, 1); touch(o.file); renderReads(o);
+    n.reads.splice(i, 1); touch(o.file); paintFilter(); renderReads(o);
   });
 
   function preview(q) { return String(q || '').replace(/^\s*(問\s*\d+|Q\s*\d+|[□■☐✓✔]+)\s*$/gm, '').trim(); }
@@ -663,8 +724,8 @@
   $('undoBtn').addEventListener('click', undo);
   $('spreadBtn').addEventListener('click', function () { view.spread = view.spread === 2 ? 1 : 2; paintBar(); go(S.idx, true); });
   $('fitBtn').addEventListener('click', function () { view.fit = view.fit === 'h' ? 'w' : 'h'; paintBar(); layout(); });
-  $('prevBtn').addEventListener('click', function () { go(S.idx - view.spread); });
-  $('nextBtn').addEventListener('click', function () { go(S.idx + view.spread); });
+  $('prevBtn').addEventListener('click', function () { step(-1); });
+  $('nextBtn').addEventListener('click', function () { step(1); });
   $('pgIn').addEventListener('keydown', function (e) {
     if (e.key !== 'Enter') return;
     var p = Number(this.value.replace(/[^\d-]/g, ''));
@@ -703,8 +764,8 @@
       var o = actPage(); linkQ(S.curQ, o, noteOf(o.file).qids.indexOf(S.curQ) < 0); return;
     }
     if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) { addRead(); return; }
-    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); go(S.idx + view.spread); }
-    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); go(S.idx - view.spread); }
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
   });
 
   function fail(e) { $('pages').innerHTML = '<div class="msg">読み込めませんでした：' + esc(e.message || e) + '</div>'; }

@@ -19,6 +19,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .top h1 { flex: 1; min-width: 0; margin: 0; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .iconBtn { width: 40px; height: 40px; border: 0; background: none; color: inherit; font-size: 28px; line-height: 1; }
 .sync { min-height: 40px; padding: 0 12px; border: 1px solid currentColor; border-radius: 8px; background: none; color: inherit; font-size: 14px; white-space: nowrap; }
+.textBtn { display: inline-flex; align-items: center; text-decoration: none; }
+.textBtn[hidden] { display: none; }
+@media (max-width: 699px) { .textBtn { display: none; } } /* テキストの画面は PC・タブレット用 */
 
 main { flex: 1; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px; }
 .tabs { display: flex; flex: none; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }

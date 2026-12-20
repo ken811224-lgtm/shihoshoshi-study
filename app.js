@@ -1,7 +1,7 @@
 /* 司法書士スマホ学習：画面と出題・同期 */
 (function () {
   'use strict';
-  var APP_VERSION = '1.11.0';
+  var APP_VERSION = '1.12.0';
   var GAS_PAT = /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/;
   var URL_KEY = 'sms.url', FS_KEY = 'sms.fs', RESUME_KEY = 'sms.resume';
   var PAGE = 500, LIST_STEP = 50;
@@ -14,6 +14,7 @@
   var DASH_KEY = 'sms.dash';
   var textLinks = { at: 0, links: [], books: {} }, textById = new Map(); // テキスト（基本書）のページとのリンク
   var EMBED = window.parent !== window; // PC のテキスト画面の左に入っているとき
+  if (EMBED) document.getElementById('textBtn').hidden = true; // もう右にテキストが出ている
   function tellParent(msg) { if (EMBED) try { msg.sms = 1; window.parent.postMessage(msg, location.origin); } catch (e) {} }
   var grading = false, gradeSeq = 0; // ○×の処理中（二度押しを止める）
   var LAUNCH_KEY = 'sms.launch', LAUNCH_GOAL = 10, LAUNCH_AWAY = 5 * 60000; // 5 分以上離れたら、次は 0 から
