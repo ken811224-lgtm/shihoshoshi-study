@@ -106,3 +106,14 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .readList li { display: flex; align-items: center; gap: 8px; padding: 2px 0; border-bottom: 1px dotted var(--line); }
 .readList li span { color: var(--muted); min-width: 48px; }
 .readList li .del { margin-left: auto; border: 0; background: none; color: var(--ng); cursor: pointer; font-size: 13px; }
+
+/* 穴埋め */
+.hPop { position: absolute; z-index: 5; background: #fff; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 4px 16px rgba(0,0,0,.35); padding: 8px; white-space: nowrap; }
+.hPop .b { display: flex; gap: 8px; }
+.hPop .b button { border: 0; border-radius: 7px; padding: 8px 16px; color: #fff; font-weight: 700; font-size: 15px; cursor: pointer; }
+.hPop .ok { background: var(--accent); }
+.hPop .ng { background: var(--ng); }
+.hPop .s { display: flex; gap: 10px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.hPop .s button { border: 0; background: none; padding: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 12px; }
+.holes b { color: var(--ng); }
+.holes #nextBad { margin-top: 5px; border: 1px solid var(--ng); background: #fff; color: var(--ng); border-radius: 6px; padding: 3px 9px; cursor: pointer; }

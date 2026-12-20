@@ -191,6 +191,8 @@
     <button data-tool="pen" title="ペン">✏ ペン</button>
     <button data-tool="rect" title="四角">▭ 四角</button>
     <button id="fillBtn" title="四角の中を塗る">■ 中を塗る</button>
+    <button data-tool="hole" title="穴埋め：隠したい所をドラッグで黒く囲む。黒い所を押すと答えが見えて ○× を記録できる">⬛ 穴を作る</button>
+    <button id="holeBtn" title="穴の答えを全部見せる／全部隠す（通読のときは見せておける）">👁 答えを全部</button>
     <button data-tool="eraser" title="消しゴム：なぞった印を消す">🧽 消しゴム</button>
     <button id="rulerBtn" title="定規：縁に沿ってまっすぐ引ける">📏 定規</button>
     <button id="undoBtn" title="元に戻す（Ctrl+Z）">↶</button>
@@ -216,6 +218,7 @@
       <ul id="readList" class="readList"></ul>
       <div class="readReset">履歴を消す：<button id="resetPage" class="link">このページ</button><button id="resetBook" class="link">この本ぜんぶ</button></div>
     </section>
+    <section id="holes" class="holes" hidden></section>
     <section>
       <h3>このページの問題 <span id="qCount" class="muted"></span></h3>
       <div id="qLinked" class="qList"></div>

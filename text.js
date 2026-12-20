@@ -3,7 +3,7 @@
  * 問題の文は、同じアドレスの問題集アプリが端末にしまったもの（IndexedDB）を読むだけ。 */
 (function () {
   'use strict';
-  var VER = '1.12.0';
+  var VER = '1.13.0';
   var URL_KEY = 'sms.url', PEND_KEY = 'sms.text.pending', POS_KEY = 'sms.text.pos', VIEW_KEY = 'sms.text.view';
   var BOOK_FILE = '_book';
   var COLORS = { hl: ['#ffe14d', '#8be28b', '#ff9ec4', '#8cc8ff'], pen: ['#d92d20', '#1d4ed8', '#111111', '#15803d'] };
@@ -113,8 +113,8 @@
     return j;
   }
 
-  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1, rf: '' }, lsGet(VIEW_KEY, {}));
-  var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [], curQ: null };
+  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1, rf: '', holeAll: 0 }, lsGet(VIEW_KEY, {}));
+  var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [], curQ: null, open: new Set() }; // open＝今 答えを見せている穴
   var RULER = new MarkTools.Ruler(); RULER.file = null;
 
   /* ---------- 問題（問題集アプリが端末にしまったもの） ---------- */
@@ -255,7 +255,7 @@
   }
   function dotHtml(file) {
     var n = S.notes[file]; if (!n) return '';
-    var s = (n.marks.length ? '🖍' : '') + (n.qids.length ? n.qids.length : '') + (n.memo ? '✎' : '');
+    var hs = holesOf(file), s = (n.marks.length > hs.length ? '🖍' : '') + (hs.length ? '穴' : '') + (n.qids.length ? n.qids.length : '') + (n.memo ? '✎' : '');
     return (s ? '<i class="dot">' + s + '</i>' : '') + (n.reads.length ? '<i class="rd" title="読んだ回数">✓' + n.reads.length + '</i>' : '');
   }
   function paintThumbDot(file) {
@@ -315,7 +315,7 @@
     var n = S.book.pages.length, sp = view.spread;
     i = Math.max(0, Math.min(i, n - 1));
     if (!first && i === S.idx && S.shown.length) return;
-    S.idx = i; S.act = 0;
+    S.idx = i; S.act = 0; S.open.clear(); closePop();
     var pos = lsGet(POS_KEY, {}); pos[S.book.id] = i; lsSet(POS_KEY, pos);
     location.replace('#b=' + S.book.id + '&f=' + S.book.pages[i][0]);
     renderPages();
@@ -351,6 +351,7 @@
     box.classList.toggle('fw', view.fit === 'w');
   }
   function layout() {
+    closePop();
     var box = $('pages'), cs = getComputedStyle(box);
     var availH = box.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - 22;
     var availW = box.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 10 * (S.shown.length - 1);
@@ -377,7 +378,8 @@
     if (live && live.o === o) marks.push(live.m);
     var gh = o.cHl.getContext('2d'), gt = o.cTop.getContext('2d');
     [gh, gt].forEach(function (g) { g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, g.canvas.width, g.canvas.height); g.setTransform(k, 0, 0, k, 0, 0); });
-    marks.forEach(function (m) { drawMark(m.t === 'hl' ? gh : gt, m); });
+    marks.forEach(function (m) { if (m.t !== 'hole') drawMark(m.t === 'hl' ? gh : gt, m); });
+    marks.forEach(function (m) { if (m.t === 'hole') drawHole(gt, m, o.sc, live && live.m === m); }); // 穴はほかの印の上
     if (RULER.on && RULER.file === o.file) RULER.draw(gt, o.sc);
   }
   function drawMark(g, m) {
@@ -397,7 +399,7 @@
     g.restore();
   }
   function markBox(m) {
-    if (m.t === 'rect') return { x: m.x, y: m.y, w: m.w, h: m.h };
+    if (m.t === 'rect' || m.t === 'hole') return { x: m.x, y: m.y, w: m.w, h: m.h };
     var xs = m.pts.map(function (p) { return p[0]; }), ys = m.pts.map(function (p) { return p[1]; });
     var x = Math.min.apply(null, xs), y = Math.min.apply(null, ys);
     return { x: x, y: y, w: Math.max.apply(null, xs) - x, h: Math.max.apply(null, ys) - y };
@@ -405,18 +407,132 @@
   function pushUndo(file) { S.undo.push({ file: file, marks: JSON.stringify(noteOf(file).marks) }); if (S.undo.length > 100) S.undo.shift(); }
   function undo() {
     var u = S.undo.pop(); if (!u) { toast('元に戻すものはありません'); return; }
-    noteOf(u.file).marks = JSON.parse(u.marks); touch(u.file);
+    closePop();
+    if (u.hole) { // ○× の押しまちがい：その穴の数だけ戻す
+      var h0 = holeById(u.file, u.hole); if (h0) Object.assign(h0, u.rec);
+    } else {      // 印を戻すときは、そのあとに付けた ○× の数を巻き戻さない
+      var now = {}; holesOf(u.file).forEach(function (h) { now[h.id] = h; });
+      noteOf(u.file).marks = JSON.parse(u.marks).map(function (m) { return m.t === 'hole' && now[m.id] ? now[m.id] : m; });
+    }
+    touch(u.file); renderHoles();
     var o = S.shown.find(function (x) { return x.file === u.file; });
     if (o) draw(o); else toast('ほかのページの印を元に戻しました');
   }
   function r1(v) { return Math.round(v * 10) / 10; }
+
+  /* ---------- 穴埋め：印の 1 つ（t:'hole'）として、ページの印と一緒に保存する ----------
+     id・x・y・w・h（画像の点）・ok（正解の数）・ng（不正解の数）・bad（1＝最後が×で赤）・at（最後に答えた日時）。
+     答えを見せているかどうかは保存しない（ページを移ると、また隠れる） */
+  function holesOf(file) { var n = S.notes[file]; return n ? n.marks.filter(function (m) { return m.t === 'hole'; }) : []; }
+  function holeById(file, id) { return holesOf(file).find(function (h) { return h.id === id; }); }
+  function holeAt(file, p) {
+    var hs = holesOf(file);
+    for (var i = hs.length - 1; i >= 0; i--) { var h = hs[i]; if (p.x >= h.x && p.x <= h.x + h.w && p.y >= h.y && p.y <= h.y + h.h) return h; }
+    return null;
+  }
+  function holeOpen(h) { return !!view.holeAll || S.open.has(h.id); }
+  function drawHole(g, m, sc, live) {
+    g.save();
+    if (live) { g.fillStyle = 'rgba(0,0,0,.5)'; g.fillRect(m.x, m.y, m.w, m.h); }
+    else if (holeOpen(m)) {
+      g.strokeStyle = m.bad ? '#d92d20' : '#166534'; g.lineWidth = 1.5 / sc; g.setLineDash([5 / sc, 3 / sc]); g.strokeRect(m.x, m.y, m.w, m.h);
+    } else {
+      g.fillStyle = m.bad ? '#d92d20' : '#000'; g.fillRect(m.x, m.y, m.w, m.h);
+      if (m.ok || m.ng) { // 正解／不正解の数
+        var s = m.ok + '/' + m.ng, fs = Math.min(m.h * 0.75, m.w / (s.length * 0.62), 20 / sc);
+        g.fillStyle = '#fff'; g.font = 'bold ' + fs + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(s, m.x + m.w / 2, m.y + m.h / 2);
+      }
+    }
+    g.restore();
+  }
+  function shownOf(file) { return S.shown.find(function (x) { return x.file === file; }); }
+  var pop = null; // 今出ている ○× の小窓 { el, file, id }
+  function closePop() { if (pop) { pop.el.remove(); pop = null; } }
+  function openPop(o, h) {
+    closePop();
+    var el = document.createElement('div'); el.className = 'hPop';
+    el.innerHTML = '<div class="b"><button class="ok" data-h="ok" title="キーボードの 2 でも">○ 正解</button><button class="ng" data-h="ng" title="キーボードの 1 でも">× 不正解</button></div>' +
+      '<div class="s"><span>正解 ' + h.ok + '・不正解 ' + h.ng + '</span>' + (h.ok || h.ng ? '<button data-h="zero" title="この穴の ○× の数を 0 に戻す（穴は残る）">この穴の履歴をリセット</button>' : '') + '<button data-h="del">穴を消す</button></div>';
+    o.el.appendChild(el);
+    var w = o.img.clientWidth, H = o.img.clientHeight, x = (h.x + h.w / 2) * o.sc - el.offsetWidth / 2, y = (h.y + h.h) * o.sc + 6;
+    if (y + el.offsetHeight > H) y = h.y * o.sc - el.offsetHeight - 6;
+    el.style.left = Math.max(4, Math.min(x, w - el.offsetWidth - 4)) + 'px'; el.style.top = Math.max(4, y) + 'px';
+    pop = { el: el, file: o.file, id: h.id };
+    el.addEventListener('click', function (e) { var b = e.target.closest('[data-h]'); if (b) holeAct(b.dataset.h); });
+  }
+  function holeAct(what) {
+    if (!pop) return;
+    var file = pop.file, h = holeById(file, pop.id), o = shownOf(file);
+    if (!h) { closePop(); return; }
+    if (what === 'del') {
+      if ((h.ok || h.ng) && !confirm('この穴と、○× の記録（正解 ' + h.ok + '・不正解 ' + h.ng + '）を消しますか？')) return;
+      pushUndo(file); noteOf(file).marks = noteOf(file).marks.filter(function (m) { return m !== h; });
+    } else {
+      S.undo.push({ file: file, hole: h.id, rec: { ok: h.ok, ng: h.ng, bad: h.bad, at: h.at } });
+      if (S.undo.length > 100) S.undo.shift();
+      if (what === 'zero') clearHole(h);
+      else { if (what === 'ok') h.ok++; else h.ng++; h.bad = what === 'ng' ? 1 : 0; h.at = nowStr(); }
+    }
+    S.open.delete(h.id); closePop();
+    touch(file); if (o) draw(o); renderHoles();
+  }
+  function clearHole(h) { h.ok = 0; h.ng = 0; h.bad = 0; h.at = ''; }
+  // ○× の記録をまとめて 0 に戻す（穴そのもの・ほかの印・メモ・既読は残す）
+  function resetHoles(files, name) {
+    var tried = function (h) { return h.ok || h.ng; };
+    files = files.filter(function (f) { return holesOf(f).some(tried); });
+    var n = files.reduce(function (a, f) { return a + holesOf(f).filter(tried).length; }, 0);
+    if (!n || !confirm(name + 'の穴 ' + n + ' 個の ○× の履歴を消して 0 に戻しますか？\n（元に戻せません。穴・印・メモ・読んだ履歴は残ります）')) return;
+    closePop(); S.open.clear();
+    files.forEach(function (f) { holesOf(f).forEach(clearHole); touch(f); });
+    S.undo = S.undo.filter(function (u) { return !u.hole || files.indexOf(u.file) < 0; }); // ［↶］で消した数が戻らないように
+    S.shown.forEach(function (o) { draw(o); }); renderHoles();
+    toast(name + 'の穴の履歴をリセットしました（' + n + ' 個）', 4000);
+  }
+  // 穴を押した：隠れていれば見せて ○× を出す。見えていれば隠す
+  function holeClick(o, h) {
+    var was = pop && pop.id === h.id; closePop();
+    if (view.holeAll) { if (!was) openPop(o, h); return; }
+    if (S.open.has(h.id)) S.open.delete(h.id); else { S.open.add(h.id); openPop(o, h); }
+    draw(o);
+  }
+  // 右の欄：このページと、この本の穴の数
+  function renderHoles() {
+    var o = actPage(), box = $('holes'); if (!o) return;
+    var sum = function (hs) { var r = { n: hs.length, ok: 0, ng: 0, bad: 0 }; hs.forEach(function (h) { r.ok += h.ok; r.ng += h.ng; r.bad += h.bad ? 1 : 0; }); return r; };
+    var txt = function (r) { return '穴 ' + r.n + '・正解 ' + r.ok + '・不正解 ' + r.ng + (r.bad ? '・<b>赤 ' + r.bad + '</b>' : ''); };
+    var all = []; S.book.pages.forEach(function (p) { all = all.concat(holesOf(p[0])); });
+    box.hidden = !all.length; if (!all.length) return;
+    var a = sum(all);
+    box.innerHTML = '<h3>穴埋め</h3><div>このページ：' + txt(sum(holesOf(o.file))) + '</div><div class="note">この本：' + txt(a) + '</div>' +
+      (a.bad ? '<button id="nextBad" title="×のままの穴があるページへ（最後まで行くと始めに戻る）">次の赤い穴のページへ ▶</button>' : '') +
+      '<div class="readReset">穴の履歴をリセット：<button class="link" data-hr="page"' + (sum(holesOf(o.file)).ok + sum(holesOf(o.file)).ng ? '' : ' disabled') + '>このページ</button><button class="link" data-hr="book"' + (a.ok + a.ng ? '' : ' disabled') + '>この本ぜんぶ</button></div>';
+  }
+  $('holes').addEventListener('click', function (e) {
+    var r = e.target.closest('[data-hr]'), op = actPage();
+    if (r && op) {
+      if (r.dataset.hr === 'page') resetHoles([op.file], 'p.' + label(op.i) + ' ');
+      else resetHoles(S.book.pages.map(function (p) { return p[0]; }), '「' + S.book.name + '」');
+      return;
+    }
+    if (!e.target.closest('#nextBad')) return;
+    var n = S.book.pages.length, from = S.idx + S.shown.length - 1;
+    for (var k = 1; k <= n; k++) {
+      var i = (from + k) % n;
+      if (!holesOf(S.book.pages[i][0]).some(function (h) { return h.bad; })) continue;
+      if (S.shown.some(function (x) { return x.i === i; })) break;
+      go(i); return;
+    }
+    toast('赤い穴があるのは、このページだけです');
+  });
 
   function wirePage(o) {
     var c = o.cTop, cur = null;
     function pt(e) { var r = c.getBoundingClientRect(); return { x: (e.clientX - r.left) / o.sc, y: (e.clientY - r.top) / o.sc }; }
     c.addEventListener('pointerdown', function (e) {
       if (e.button !== 0 || !o.W) return;
-      setActive(o.k);
+      setActive(o.k); closePop();
       var p = pt(e), tool = view.tool, onR = RULER.on && RULER.file === o.file;
       c.setPointerCapture(e.pointerId);
       if (onR) {
@@ -430,12 +546,23 @@
           return;
         }
       }
+      var h1 = holeAt(o.file, p);
+      if (h1 && tool === 'eraser') toast('穴は消しゴムでは消えません。穴を押して［穴を消す］で消します');
+      if (h1 && tool !== 'eraser') { cur = { press: h1, p: p }; return; } // 押しただけなら答え、動かしたら印を描く
+      begin(p);
+    });
+    function begin(p) {
+      var tool = view.tool; cur = null;
       if (tool === 'hl' || tool === 'pen') cur = { m: { t: tool, c: view[tool], lw: lineW(tool), pts: [[r1(p.x), r1(p.y)]] } };
       else if (tool === 'rect') cur = { sx: p.x, sy: p.y, m: { t: 'rect', c: view.pen, lw: 3, x: p.x, y: p.y, w: 0, h: 0, f: view.fill ? 1 : 0 } };
+      else if (tool === 'hole') cur = { sx: p.x, sy: p.y, m: { t: 'hole', id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), x: p.x, y: p.y, w: 0, h: 0, ok: 0, ng: 0, bad: 0, at: '' } };
       else if (tool === 'eraser') { cur = { erase: true, saved: false }; eraseAt(p); }
-    });
+    }
     c.addEventListener('pointermove', function (e) {
       if (!cur) {
+        var hv = holeAt(o.file, pt(e)), tip = hv ? '正解 ' + hv.ok + '・不正解 ' + hv.ng + (hv.at ? '（最後 ' + hv.at + '）' : '') : '';
+        if (c.title !== tip) c.title = tip;
+        if (hv && view.tool !== 'eraser') { c.style.cursor = 'pointer'; return; }
         if (view.tool === 'eraser') c.style.cursor = MarkTools.ERASER_CURSOR;
         else if (RULER.on && RULER.file === o.file && RULER.hit(pt(e), o.sc) && RULER.snap(pt(e), o.sc) == null) c.style.cursor = 'move';
         else c.style.cursor = view.tool === 'none' ? 'default' : 'crosshair';
@@ -444,8 +571,12 @@
       var p = pt(e);
       if (cur.ruler) { RULER.moveDrag(p, e.shiftKey); draw(o); return; }
       if (cur.erase) { eraseAt(p); return; }
+      if (cur.press) {
+        if (view.tool === 'none' || Math.hypot(p.x - cur.p.x, p.y - cur.p.y) * o.sc < 6) return;
+        begin(cur.p); if (!cur) return;
+      }
       var m = cur.m;
-      if (m.t === 'rect') { m.x = r1(Math.min(cur.sx, p.x)); m.y = r1(Math.min(cur.sy, p.y)); m.w = r1(Math.abs(p.x - cur.sx)); m.h = r1(Math.abs(p.y - cur.sy)); }
+      if (m.t === 'rect' || m.t === 'hole') { m.x = r1(Math.min(cur.sx, p.x)); m.y = r1(Math.min(cur.sy, p.y)); m.w = r1(Math.abs(p.x - cur.sx)); m.h = r1(Math.abs(p.y - cur.sy)); }
       else if (cur.edge != null) { var q = RULER.project(p, cur.edge, m.t === 'pen' ? m.lw : 0); m.pts = [m.pts[0], [r1(q.x), r1(q.y)]]; }
       else {
         var last = m.pts[m.pts.length - 1];
@@ -455,16 +586,17 @@
       }
       draw(o, { o: o, m: m });
     });
-    function end() {
+    function end(e) {
       if (!cur) return;
       var c0 = cur; cur = null;
+      if (c0.press) { if (e.type === 'pointerup') holeClick(o, c0.press); return; }
       if (c0.ruler) { RULER.endDrag(); return; }
       if (c0.erase) { if (c0.saved) touch(o.file); return; }
       var m = c0.m;
-      if (m.t === 'rect' && (m.w * o.sc < 4 || m.h * o.sc < 4)) { draw(o); return; }
+      if ((m.t === 'rect' || m.t === 'hole') && (m.w * o.sc < 4 || m.h * o.sc < 4)) { draw(o); return; }
       pushUndo(o.file);
       noteOf(o.file).marks.push(m);
-      touch(o.file); draw(o);
+      touch(o.file); draw(o); if (m.t === 'hole') renderHoles();
     }
     c.addEventListener('pointerup', end);
     c.addEventListener('pointercancel', end);
@@ -472,7 +604,8 @@
       if (RULER.on && RULER.file === o.file && RULER.wheel(pt(e), e.deltaY, e.shiftKey, o.sc)) { e.preventDefault(); draw(o); }
     }, { passive: false });
     function eraseAt(p) {
-      if (MarkTools.erase(noteOf(o.file).marks, p, 10 / o.sc, markBox, function () { if (!cur.saved) { pushUndo(o.file); cur.saved = true; } })) draw(o);
+      var n = noteOf(o.file), rest = n.marks.filter(function (m) { return m.t !== 'hole'; }); // 穴（○×の記録つき）は消しゴムで消さない
+      if (MarkTools.erase(rest, p, 10 / o.sc, markBox, function () { if (!cur.saved) { pushUndo(o.file); cur.saved = true; } })) { n.marks = rest.concat(holesOf(o.file)); draw(o); }
     }
   }
   function lineW(tool) { return tool === 'hl' ? 22 : 3; }
@@ -487,7 +620,7 @@
   /* ---------- 右の欄：問題・メモ ---------- */
   function renderSide() {
     var o = actPage(); if (!o) return;
-    renderCurQ();
+    renderCurQ(); renderHoles();
     var n = noteOf(o.file);
     $('sideTitle').textContent = 'p.' + label(o.i) + (view.spread === 2 ? (o.k ? '（右）' : '（左）') : '');
     $('memo').value = n.memo;
@@ -702,8 +835,9 @@
     document.querySelectorAll('#tools [data-tool]').forEach(function (b) { b.classList.toggle('on', b.dataset.tool === view.tool); });
     $('fillBtn').classList.toggle('on', !!view.fill);
     $('rulerBtn').classList.toggle('on', RULER.on);
+    $('holeBtn').classList.toggle('on', !!view.holeAll);
     var kind = view.tool === 'hl' ? 'hl' : 'pen';
-    $('colors').innerHTML = COLORS[kind].map(function (c) { return '<button class="sw' + (view[kind] === c ? ' on' : '') + '" data-c="' + c + '" style="background:' + c + '" title="色"></button>'; }).join('');
+    $('colors').innerHTML = view.tool === 'hole' ? '' : COLORS[kind].map(function (c) { return '<button class="sw' + (view[kind] === c ? ' on' : '') + '" data-c="' + c + '" style="background:' + c + '" title="色"></button>'; }).join('');
     lsSet(VIEW_KEY, view);
   }
   $('tools').addEventListener('click', function (e) {
@@ -722,6 +856,9 @@
     paintBar(); S.shown.forEach(function (x) { draw(x); });
   });
   $('undoBtn').addEventListener('click', undo);
+  $('holeBtn').addEventListener('click', function () {
+    view.holeAll = view.holeAll ? 0 : 1; S.open.clear(); closePop(); paintBar(); S.shown.forEach(function (x) { draw(x); });
+  });
   $('spreadBtn').addEventListener('click', function () { view.spread = view.spread === 2 ? 1 : 2; paintBar(); go(S.idx, true); });
   $('fitBtn').addEventListener('click', function () { view.fit = view.fit === 'h' ? 'w' : 'h'; paintBar(); layout(); });
   $('prevBtn').addEventListener('click', function () { step(-1); });
@@ -760,6 +897,8 @@
     var tag = (e.target.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); return; }
+    if (pop && (e.key === '1' || e.key === '2')) { holeAct(e.key === '2' ? 'ok' : 'ng'); return; }
+    if (pop && e.key === 'Escape') { closePop(); return; }
     if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && S.curQ != null && actPage()) { // 解いている問題を、このページにつなぐ／外す
       var o = actPage(); linkQ(S.curQ, o, noteOf(o.file).qids.indexOf(S.curQ) < 0); return;
     }
