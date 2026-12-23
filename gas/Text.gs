@@ -2,10 +2,12 @@
  * 画像は Google ドライブの「アプリ用」フォルダ（TEXT_ROOT_ID。Local.js に置き GitHub には出さない）の中、
  * 本ごとのフォルダに 1 ページ 1 枚で入れる。画像そのものは送らず、ファイル ID だけ返す
  * （画面はログインしたブラウザでドライブから直接読む＝本人しか見られない）。
- * 印・メモ・問題とのリンク・既読（読んだ日時を , 区切り）は専用シートの「T_テキスト」に 1 ページ 1 行で置く。
+ * 印・メモ・問題とのリンク・既読（読んだ日時を , 区切り）・登録（手で入れた章・キーワード・条文。JSON）は専用シートの「T_テキスト」に 1 ページ 1 行で置く。
+ * ページの文字（家の PC の「文字を読み取る」が送る）は「T_テキスト文字」に 1 ページ 1 行。手で入れたものとは別なので、読み直しても登録は消えない。
  */
 var TEXT_SHEET = 'T_テキスト';
-var TEXT_HEAD = ['本ID', 'ファイルID', '画像名', '印', 'メモ', '問題ID', '更新時刻', 'ページ', '既読'];
+var TEXT_HEAD = ['本ID', 'ファイルID', '画像名', '印', 'メモ', '問題ID', '更新時刻', 'ページ', '既読', '登録'];
+var OCR_SHEET = 'T_テキスト文字', OCR_HEAD = ['本ID', 'ファイルID', '読み取り', '読取日時'];
 var IMG_PAT = /\.(png|jpe?g|webp|gif|heic)$/i;
 
 function textRoot_() {
@@ -22,7 +24,7 @@ function textSheet_() {
   }
   if (sh.getLastColumn() < TEXT_HEAD.length) {
     sh.getRange(1, 1, 1, TEXT_HEAD.length).setValues([TEXT_HEAD]);
-    sh.getRange(1, 8, sh.getMaxRows(), 2).setNumberFormat('@');
+    sh.getRange(1, 8, sh.getMaxRows(), 3).setNumberFormat('@');
   }
   return sh;
 }
@@ -52,10 +54,10 @@ function textBook_(bookId) {
   if (last > 1) {
     sh.getRange(2, 1, last - 1, TEXT_HEAD.length).getValues().forEach(function (r) {
       if (String(r[0]) !== bookId) return;
-      notes[String(r[1])] = { marks: String(r[3] || ''), memo: String(r[4] || ''), qids: String(r[5] || ''), ts: Number(r[6]) || 0, reads: String(r[8] || '') };
+      notes[String(r[1])] = { marks: String(r[3] || ''), memo: String(r[4] || ''), qids: String(r[5] || ''), ts: Number(r[6]) || 0, reads: String(r[8] || ''), tags: String(r[9] || '') };
     });
   }
-  return { ok: true, name: folder.getName(), pages: pages, notes: notes };
+  return { ok: true, name: folder.getName(), pages: pages, notes: notes, tagsOk: 1 };
 }
 
 /* 保存：1 ページ 1 行を書きかえる。ts が今の行より古いときは書かない（後から来た古い保存で消さない） */
@@ -72,7 +74,9 @@ function textSave_(items) {
       if (marks.length > 49000) throw new Error('印が多すぎて 1 ページに入りません（' + it.name + '）');
       var key = it.book + '|' + it.file, row = rowOf[key], ts = Number(it.ts) || Date.now();
       if (row && Number(tsCol[row - 2] && tsCol[row - 2][0]) > ts) { saved.push(it.file); return; }
-      var vals = [[it.book, it.file, String(it.name || ''), marks, String(it.memo || ''), String(it.qids || ''), ts, String(it.label || ''), String(it.reads || '')]];
+      // 前の版の画面は「登録」を送ってこない：そのときはシートにあるものを残す
+      var tags = it.tags == null ? (row ? String(sh.getRange(row, 10).getValue() || '') : '') : String(it.tags);
+      var vals = [[it.book, it.file, String(it.name || ''), marks, String(it.memo || ''), String(it.qids || ''), ts, String(it.label || ''), String(it.reads || ''), tags]];
       if (!row) { row = sh.getLastRow() + 1; rowOf[key] = row; }
       sh.getRange(row, 1, 1, TEXT_HEAD.length).setValues(vals);
       saved.push(it.file);
@@ -127,3 +131,51 @@ function textThumbs_(ids) {
   return { ok: true, th: out };
 }
 
+/* ---------- ページの文字（読み取り） ---------- */
+function ocrSheet_() {
+  var ss = book_(), sh = ss.getSheetByName(OCR_SHEET);
+  if (!sh) {
+    sh = ss.insertSheet(OCR_SHEET);
+    sh.getRange('A:C').setNumberFormat('@');
+    sh.getRange(1, 1, 1, OCR_HEAD.length).setValues([OCR_HEAD]);
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function textOcr_(bookId, onlyIds) {
+  var sh = ocrSheet_(), last = sh.getLastRow(), out = {}, files = [];
+  if (last > 1) {
+    // 全部の本の文字を読むと重いので、先に本 ID だけを見て、その本の行の続きだけを読む
+    var ids = sh.getRange(2, 1, last - 1, 1).getValues(), i = 0;
+    while (i < ids.length) {
+      if (String(ids[i][0]) !== bookId) { i++; continue; }
+      var j = i; while (j < ids.length && String(ids[j][0]) === bookId) j++;
+      sh.getRange(i + 2, 2, j - i, onlyIds ? 1 : 2).getValues().forEach(function (r) {
+        if (onlyIds) files.push(String(r[0])); else out[String(r[0])] = String(r[1]);
+      });
+      i = j;
+    }
+  }
+  return onlyIds ? { ok: true, files: files } : { ok: true, text: out };
+}
+function textOcrSave_(items) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var sh = ocrSheet_(), last = sh.getLastRow(), rowOf = {}, add = [], now = new Date(), n = 0;
+    if (last > 1) sh.getRange(2, 1, last - 1, 2).getValues().forEach(function (r, i) { rowOf[r[0] + '|' + r[1]] = i + 2; });
+    (items || []).forEach(function (it) {
+      if (!it || !it.book || !it.file || !it.text) return;
+      if (String(it.text).length > 49000) throw new Error('1 ページの文字が多すぎます（' + it.file + '）');
+      var key = it.book + '|' + it.file, v = [String(it.book), String(it.file), String(it.text), now];
+      if (rowOf[key] > 0) sh.getRange(rowOf[key], 1, 1, 4).setValues([v]);
+      else if (!rowOf[key]) { rowOf[key] = -1; add.push(v); }
+      n++;
+    });
+    if (add.length) {
+      if (last + add.length > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), add.length + 100);
+      sh.getRange(last + 1, 1, add.length, 4).setValues(add);
+    }
+    return { ok: true, saved: n };
+  } finally { lock.releaseLock(); }
+}

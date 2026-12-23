@@ -107,6 +107,44 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .readList li span { color: var(--muted); min-width: 48px; }
 .readList li .del { margin-left: auto; border: 0; background: none; color: var(--ng); cursor: pointer; font-size: 13px; }
 
+/* 今どこか・キーワード・条文 */
+.place { border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; margin: 6px 0 8px; background: #fffdf5; }
+.place .where { line-height: 1.6; }
+.place .where .c { font-weight: 700; font-size: 15px; }
+.place .where .s { color: #9a3412; font-weight: 700; }
+.place .bar { height: 5px; border-radius: 3px; background: #e7e2d2; margin: 4px 0 2px; overflow: hidden; }
+.place .bar i { display: block; height: 100%; background: #d97706; }
+.place .pf { display: grid; grid-template-columns: 52px 1fr; gap: 4px 6px; margin-top: 6px; align-items: center; }
+.place .pf .btns { grid-column: 2; display: flex; gap: 8px; align-items: center; }
+.place input { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.place h4 { margin: 8px 0 4px; font-size: 13px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
+.chip { display: inline-flex; align-items: center; border: 1px dashed #b9b29a; border-radius: 12px; background: #fff; font-size: 12px; overflow: hidden; }
+.chip.m { border: 1px solid var(--accent); background: #dcfce7; font-weight: 700; }
+.chip button { border: 0; background: none; padding: 2px 4px 2px 9px; cursor: pointer; text-align: left; font-weight: inherit; }
+.chip button.x { padding: 2px 8px 2px 2px; color: var(--muted); }
+.chip button.x:hover { color: var(--ng); }
+.idx { width: 300px; flex: none; display: flex; flex-direction: column; background: var(--card); border-right: 1px solid var(--line); padding: 8px; }
+.idx input { padding: 6px; border: 1px solid var(--line); border-radius: 6px; }
+.idxTabs { display: flex; gap: 4px; margin: 6px 0; }
+.idxTabs button { flex: 1; padding: 4px; border: 1px solid var(--line); border-radius: 6px; background: #f6f8f6; cursor: pointer; }
+.idxTabs button.on { background: var(--accent); color: #fff; font-weight: 700; }
+.idxList { flex: 1; overflow-y: auto; line-height: 1.5; }
+.idxList .r { display: flex; width: 100%; gap: 6px; border: 0; background: none; padding: 3px 4px; text-align: left; cursor: pointer; border-radius: 5px; }
+.idxList .r:hover { background: #eef5f0; }
+.idxList .r.cur { background: #dcfce7; font-weight: 700; }
+.idxList .r span { flex: 1; }
+.idxList .r em { font-style: normal; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.idxList .r.h { font-weight: 700; background: #eceff0; margin-top: 6px; }
+.idxList .r.c { font-weight: 700; margin-top: 3px; }
+.idxList .r.s { padding-left: 18px; font-size: 13px; }
+.idxList .w { padding: 3px 4px; border-bottom: 1px dotted var(--line); }
+.idxList .w.m b { color: var(--accent); }
+.idxList .w b { margin-right: 6px; }
+.idxList .w button { border: 1px solid var(--line); background: #fff; border-radius: 5px; padding: 0 5px; margin: 1px 2px; font-size: 12px; cursor: pointer; }
+.idxList h5 { margin: 8px 0 3px; font-size: 12px; color: var(--muted); }
+.idxList mark { background: #fde68a; }
+
 /* 穴埋め */
 .hPop { position: absolute; z-index: 5; background: #fff; border: 1px solid var(--line); border-radius: 9px; box-shadow: 0 4px 16px rgba(0,0,0,.35); padding: 8px; white-space: nowrap; }
 .hPop .b { display: flex; gap: 8px; }

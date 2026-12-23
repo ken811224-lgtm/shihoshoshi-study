@@ -5,7 +5,7 @@
  * 複数端末の同期：○×は「いつ・どちらだったか」を問題ごとに積み、時刻順に計算し直す。
  * どの端末から、どの順番で届いても同じ結果になる。
  */
-var VER = '1.10.0';
+var VER = '1.15.0';
 var REQUIRED_Q = ['ID', '問題', '答え', '科目', '大分類', '中分類', '小分類', '正解数', '誤答数', '正答率', 'レベル', '次回実施日', '最終実施日', 'ウォーク問', '要修正', '借金'];
 var COPY_NAME = '司法書士スマホ学習_データ';
 var Q_SHEET = 'T_mondai', H_SHEET = 'T_history', S_SHEET = '設定', LOG_SHEET = '同期記録', DEVICE_SHEET = '端末', GOAL_SHEET = '10問達成';
@@ -51,6 +51,8 @@ function doGet(e) {
     if (p.action === 'daily') return daily_();
     if (p.action === 'textBooks') return textBooks_();
     if (p.action === 'textBook') return textBook_(p.book || '');
+    if (p.action === 'textOcr') return textOcr_(p.book || '');
+    if (p.action === 'textOcrDone') return textOcr_(p.book || '', true);
     if (p.action === 'textLinks') return textLinks_();
     if (p.action === 'textImg') return textImg_(p.file || '');
     if (p.action === 'textThumbs') return textThumbs_(p.files || '');
@@ -63,6 +65,7 @@ function doPost(e) {
     var body = JSON.parse(e.postData.contents);
     if (body.action === 'push') return push_(body.ops || [], body.device || '');
     if (body.action === 'textSave') return textSave_(body.items || []);
+    if (body.action === 'textOcrSave') return textOcrSave_(body.items || []);
     throw new Error('不明な操作です');
   });
 }

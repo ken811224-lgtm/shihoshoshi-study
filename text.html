@@ -173,6 +173,7 @@
   <a class="home" href="./" title="問題集へ">◀ 問題集</a>
   <button id="splitBtn" class="pcOnly" title="左に問題集を並べる（パソコンの広い画面だけ）">📝 問題と並べる</button>
   <button id="thumbBtn" title="ページの一覧を出す／しまう">≡ 一覧</button>
+  <button id="idxBtn" title="この本の目次・キーワード・条文の索引と、本文の検索（キーボードの F）">🔎 索引</button>
   <select id="bookSel" title="本"></select>
   <span class="nav">
     <button id="prevBtn" title="前のページ（←）">◀</button>
@@ -203,6 +204,11 @@
 <div class="body">
   <div class="qPane" id="qPane" hidden><iframe id="qFrame" title="問題集"></iframe></div>
   <div class="splitter" id="splitter" hidden title="ドラッグで幅を変える"></div>
+  <aside class="idx" id="idx" hidden>
+    <input id="idxQ" type="search" placeholder="この本の中を探す（言葉・民法177条）">
+    <div class="idxTabs" id="idxTabs"><button data-tab="toc">目次</button><button data-tab="kw">キーワード</button><button data-tab="ar">条文</button></div>
+    <div class="idxList" id="idxList"></div>
+  </aside>
   <aside class="thumbs" id="thumbs"></aside>
   <main id="pages" class="pages"></main>
   <aside class="side" id="side">
@@ -211,6 +217,7 @@
       <button id="pgFixBtn" class="link" title="この画像の本のページ番号を直す">ページ番号を直す</button></div>
     <div id="pgFix" class="pgFix" hidden>この画像は本の p.<input id="pgFixIn" inputmode="numeric" size="5"> <button id="pgFixOk">決める</button> <button id="pgFixDel" class="link">目印を消す</button>
       <div class="note">ここから後ろのページも、次の目印（📍）まで 1 ずつ数えて直ります。</div></div>
+    <section id="place" class="place"></section>
     <section class="reads">
       <div class="readTop"><button id="readBtn" class="readBtn" title="記録して次のページへ進む。キーボードの R でも同じ">✓ 読んだ</button>
         <span>既読 <b id="readCount">0</b> 回</span></div>
@@ -236,6 +243,7 @@
   </aside>
 </div>
 <div id="toast" role="status"></div>
+<script src="text-tags.js"></script>
 <script src="text.js"></script>
 </body>
 </html>

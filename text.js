@@ -3,7 +3,7 @@
  * 問題の文は、同じアドレスの問題集アプリが端末にしまったもの（IndexedDB）を読むだけ。 */
 (function () {
   'use strict';
-  var VER = '1.14.0';
+  var VER = '1.15.0';
   var URL_KEY = 'sms.url', PEND_KEY = 'sms.text.pending', POS_KEY = 'sms.text.pos', VIEW_KEY = 'sms.text.view';
   var BOOK_FILE = '_book';
   var COLORS = { hl: ['#ffe14d', '#8be28b', '#ff9ec4', '#8cc8ff'], pen: ['#d92d20', '#1d4ed8', '#111111', '#15803d'] };
@@ -113,8 +113,8 @@
     return j;
   }
 
-  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1, rf: '', holeAll: 0 }, lsGet(VIEW_KEY, {}));
-  var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [], curQ: null, open: new Set() }; // open＝今 答えを見せている穴
+  var view = Object.assign({ spread: 1, fit: 'h', tool: 'hl', hl: COLORS.hl[0], pen: COLORS.pen[0], fill: 0, split: 0, qw: 440, thumbs: 1, rf: '', holeAll: 0, idx: 0, idxTab: 'toc' }, lsGet(VIEW_KEY, {}));
+  var S = { books: [], book: null, idx: 0, act: 0, notes: {}, anchors: [], undo: [], shown: [], curQ: null, open: new Set(), auto: [], m: [], ocrN: 0, tagsOk: false }; // open＝今 答えを見せている穴
   var RULER = new MarkTools.Ruler(); RULER.file = null;
 
   /* ---------- 問題（問題集アプリが端末にしまったもの） ---------- */
@@ -143,7 +143,7 @@
   var pending = lsGet(PEND_KEY, {}), saveTimer = 0, saving = false;
   function noteOf(file) {
     var n = S.notes[file];
-    if (!n) n = S.notes[file] = { marks: [], memo: '', qids: [], reads: [], ts: 0 };
+    if (!n) n = S.notes[file] = { marks: [], memo: '', qids: [], reads: [], tags: {}, ts: 0 };
     return n;
   }
   function splitReads(s) { return s ? String(s).split(',').map(function (x) { return x.trim(); }).filter(Boolean) : []; }
@@ -151,13 +151,13 @@
     var d = new Date(), p = function (v) { return (v < 10 ? '0' : '') + v; };
     return d.getFullYear() + '/' + p(d.getMonth() + 1) + '/' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
   }
-  function hasData(x) { return x.qids.length || x.marks.length || x.memo || x.reads.length; }
+  function hasData(x) { return x.qids.length || x.marks.length || x.memo || x.reads.length || tagsStr(x.tags); }
   function pageName(file) { var p = S.book.pages.find(function (x) { return x[0] === file; }); return p ? p[1] : file; }
   function touch(file) {
     var n = noteOf(file); n.ts = Date.now();
     pending[S.book.id + '|' + file] = {
       book: S.book.id, file: file, name: file === BOOK_FILE ? '本の設定' : pageName(file),
-      marks: file === BOOK_FILE ? '' : JSON.stringify(n.marks), memo: n.memo, qids: n.qids.join(','), reads: n.reads.join(','), ts: n.ts,
+      marks: file === BOOK_FILE ? '' : JSON.stringify(n.marks), memo: n.memo, qids: n.qids.join(','), reads: n.reads.join(','), tags: tagsStr(n.tags), ts: n.ts,
       label: file === BOOK_FILE ? '' : 'p.' + label(S.book.pages.findIndex(function (p) { return p[0] === file; }))
     };
     lsSet(PEND_KEY, pending); paintSave();
@@ -205,21 +205,22 @@
     Object.keys(j.notes).forEach(function (f) {
       var n = j.notes[f], marks = [];
       try { marks = n.marks ? JSON.parse(n.marks) : []; } catch (e) {}
-      S.notes[f] = { marks: marks, memo: n.memo || '', qids: n.qids ? n.qids.split(',').map(Number).filter(Boolean) : [], reads: splitReads(n.reads), ts: n.ts };
+      S.notes[f] = { marks: marks, memo: n.memo || '', qids: n.qids ? n.qids.split(',').map(Number).filter(Boolean) : [], reads: splitReads(n.reads), tags: parseTags(n.tags), ts: n.ts };
     });
     // 端末に残っている未保存の分を上に重ねる（送る前に閉じた場合）
     Object.keys(pending).forEach(function (k) {
       var it = pending[k]; if (it.book !== id) return;
       var n = noteOf(it.file);
-      if (it.ts >= n.ts) { try { n.marks = it.marks ? JSON.parse(it.marks) : []; } catch (e) {} n.memo = it.memo; n.qids = it.qids ? it.qids.split(',').map(Number).filter(Boolean) : []; n.reads = splitReads(it.reads); n.ts = it.ts; }
+      if (it.ts >= n.ts) { try { n.marks = it.marks ? JSON.parse(it.marks) : []; } catch (e) {} n.memo = it.memo; n.qids = it.qids ? it.qids.split(',').map(Number).filter(Boolean) : []; n.reads = splitReads(it.reads); if (it.tags != null) n.tags = parseTags(it.tags); n.ts = it.ts; }
     });
     S.anchors = bookSet().anchors || [];
+    S.tagsOk = !!j.tagsOk; S.ocrN = 0; S.auto = TextTags.readBook(S.book.pages.map(function () { return null; })); remerge();
     var pos = lsGet(POS_KEY, {});
     var idx = want != null ? want : (pos[id] || 0);
     S.idx = Math.max(0, Math.min(idx, S.book.pages.length - 1));
     S.undo = [];
     renderThumbs(); paintFilter(); go(S.idx, true);
-    flush();
+    renderIdx(); flush(); loadOcr(id);
   }
   /* ページ番号：直したページ（目印）から後ろは、そこから 1 ずつ数える。目印より前は 画像の番号のまま */
   function bookSet() { var bs = {}; try { bs = JSON.parse(noteOf(BOOK_FILE).memo || '{}'); } catch (e) {} return bs; }
@@ -617,10 +618,188 @@
   }
   function actPage() { return S.shown[S.act] || S.shown[0]; }
 
+  /* ---------- 今どこか・キーワード・条文（自動＋手入力。拾い方は text-tags.js） ---------- */
+  function parseTags(s) { try { var t = s ? JSON.parse(s) : {}; return t && typeof t === 'object' ? t : {}; } catch (e) { return {}; } }
+  function tagsStr(t) {
+    var o = {}; ['h', 'c', 's'].forEach(function (k) { if (t[k]) o[k] = t[k]; });
+    ['k', 'a', 'x'].forEach(function (k) { if (t[k] && t[k].length) o[k] = t[k]; });
+    return Object.keys(o).length ? JSON.stringify(o) : '';
+  }
+  // 読み取った文字：PC にしまってあるものをすぐ使い、裏で新しいものを取りに行く
+  async function loadOcr(id) {
+    var key = 'ocr|' + id, had = '';
+    try { var c = await idb('readonly', function (st) { return st.get(key); }); if (c && c.text && S.book.id === id) { had = JSON.stringify(c.text); useOcr(c.text); } } catch (e) {}
+    try {
+      var j = await api({ action: 'textOcr', book: id });
+      if (S.book.id !== id || JSON.stringify(j.text) === had) return;
+      useOcr(j.text);
+      idb('readwrite', function (st) { return st.put({ text: j.text, at: 9e15 }, key); }).catch(function () {});
+    } catch (e) { if (!had) console.warn('ページの文字を読めません', e); }
+  }
+  function useOcr(text) {
+    S.ocrN = Object.keys(text).length;
+    S.auto = TextTags.readBook(S.book.pages.map(function (p) { try { return text[p[0]] ? JSON.parse(text[p[0]]) : null; } catch (e) { return null; } }));
+    remerge(); renderPlace(); renderIdx();
+  }
+  function remerge() {
+    S.m = TextTags.merge(S.auto, S.book.pages.map(function (p) { var n = S.notes[p[0]]; return n ? n.tags : null; }));
+  }
+  function tagsChanged(files) { files.forEach(touch); remerge(); renderPlace(); renderIdx(); }
+  function chipsHtml(list, kind) {
+    return list.map(function (x) {
+      return '<span class="chip' + (x.m ? ' m' : '') + '"><button data-find="' + esc(x.s) + '" title="' + (x.m ? '手で登録' : '自動で登録') + '。押すとこの本の中を探す">' + esc(x.s) + '</button><button class="x" data-rm="' + kind + '" data-v="' + esc(x.s) + '" title="' + (x.m ? '消す' : 'このページから外す（読み直しても戻らない）') + '">×</button></span>';
+    }).join('');
+  }
+  function renderPlace() {
+    var o = actPage(), box = $('place'); if (!o || !S.m[o.i]) { box.innerHTML = ''; return; }
+    // 入力の途中の字を消さない（ページが同じとき）
+    var keep = box.dataset.f === o.file ? { k: ($('kwIn') || {}).value || '', a: ($('arIn') || {}).value || '' } : { k: '', a: '' }, foc = document.activeElement && document.activeElement.id;
+    var m = S.m[o.i], n = noteOf(o.file), hid = (n.tags.x || []).length;
+    box.dataset.f = o.file;
+    box.innerHTML = '<div class="where">' + (m.hen ? '<div class="muted">' + esc(m.hen) + '</div>' : '') +
+      (m.sho ? '<div class="c">' + esc(m.sho) + '</div><div class="bar"><i style="width:' + Math.round(m.at / m.of * 100) + '%"></i></div><div class="note">この章の ' + m.at + ' / ' + m.of + ' ページ目</div>' : m.hen ? '' : '<div class="muted">章はまだ登録がありません</div>') +
+      (m.secs.length ? '<div class="s">▸ ' + m.secs.map(esc).join('<br>▸ ') + '</div>' : m.cont ? '<div class="s">▸ ' + esc(m.cont) + ' <span class="muted">（つづき）</span></div>' : '') + '</div>' +
+      (S.tagsOk ? '<button class="link" id="plFix">章・見出しを直す</button>' : '') +
+      '<div class="pf" id="plForm" hidden><span>編</span><input id="plH"><span>章</span><input id="plC" placeholder="第3章 人権の妥当領域"><span>見出し</span><input id="plS" placeholder="2 つ以上は ／ で区切る">' +
+      '<div class="btns"><button id="plOk">決める</button><button class="link" id="plNo">やめる</button></div><div class="btns note">空にすると自動の登録に戻ります。同じ番号の章の名前を直すと、その章の全部のページが直ります。番号を変えると、このページから後ろが新しい章になります。</div></div>' +
+      '<h4>キーワード</h4><div class="chips">' + chipsHtml(m.kw, 'k') + '</div>' +
+      (S.tagsOk ? '<input id="kwIn" list="kwDl" placeholder="足す（Enter。、で区切ると一度に）  K キー"><datalist id="kwDl"></datalist>' : '') +
+      '<h4>条文</h4><div class="chips">' + chipsHtml(m.ar, 'a') + '</div>' +
+      (S.tagsOk ? '<input id="arIn" placeholder="足す（例 民177、不登法59条1項）">' : '<div class="note">サーバーが前の版なので、登録はまだできません。</div>') +
+      (hid ? '<button class="link" id="plBack">外した自動の登録 ' + hid + ' 件を戻す</button>' : '') +
+      (!S.ocrN ? '<div class="note">この本はまだ文字を読み取っていません。家の PC で「文字を読み取る」を実行すると、章・キーワード・条文が自動で入ります。</div>' : S.ocrN < S.book.pages.length ? '<div class="note">文字を読み取ったページ ' + S.ocrN + ' / ' + S.book.pages.length + '</div>' : '');
+    if ($('kwIn')) { $('kwIn').value = keep.k; $('arIn').value = keep.a; if (foc === 'kwIn' || foc === 'arIn') $(foc).focus(); }
+  }
+  // 言葉・条文を足す。前に外した自動のものを打ったら、外したのを取り消す
+  function addTags(kind, text) {
+    var o = actPage(); if (!o || !S.tagsOk) return;
+    var t = noteOf(o.file).tags, list = text.split(/[、,，\n]+/).map(function (s) { return kind === 'a' ? TextTags.cleanArticle(s) : s.trim(); }).filter(Boolean), done = 0;
+    list.forEach(function (s) {
+      t.x = (t.x || []).filter(function (v) { return v !== s; });
+      if ((t[kind] || []).indexOf(s) >= 0) return;
+      t[kind] = (t[kind] || []).concat([s]); done++;
+    });
+    if (list.length) { tagsChanged([o.file]); if (!done) toast('もう登録してあります'); }
+  }
+  function runOf(i, L) { // 自動の編・章が i と同じ、ひと続きのはじめのページ
+    var v = S.auto[i][L]; while (i > 0 && S.auto[i - 1][L] === v) i--; return i;
+  }
+  function savePlace() {
+    var o = actPage(), was = S.m[o.i], files = {}, num = function (s) { var m = /第\s*(\d+)/.exec(TextTags.norm(s)); return m ? m[1] : ''; };
+    [['h', 'hen', 'plH'], ['c', 'sho', 'plC']].forEach(function (L) {
+      var v = $(L[2]).value.trim(), au = S.auto[o.i][L[1]], j;
+      if (v === was[L[1]]) return;
+      var from = au && (!v || (num(v) && num(v) === num(au))) ? runOf(o.i, L[1]) : o.i;
+      // 同じ章の中で前に直したものは、いったん消してから入れる
+      for (j = from; j <= o.i || (from < o.i && j < S.auto.length && S.auto[j][L[1]] === au); j++) {
+        var f = S.book.pages[j][0], n = S.notes[f]; if (n && n.tags[L[0]]) { delete n.tags[L[0]]; files[f] = 1; }
+      }
+      if (v) { var g = S.book.pages[from][0]; noteOf(g).tags[L[0]] = v; files[g] = 1; }
+    });
+    var s = $('plS').value.trim(), t = noteOf(o.file).tags;
+    if (s !== was.secs.join('／')) { if (s && s !== S.auto[o.i].secs.join('／')) t.s = s; else delete t.s; files[o.file] = 1; }
+    $('plForm').hidden = true;
+    tagsChanged(Object.keys(files));
+  }
+  $('place').addEventListener('click', function (e) {
+    var b = e.target.closest('button'), o = actPage(); if (!b || !o) return;
+    var t = noteOf(o.file).tags, m = S.m[o.i];
+    if (b.dataset.find) { view.idx = 1; $('idxQ').value = b.dataset.find; paintBar(); applySplit(); renderIdx(); }
+    else if (b.dataset.rm) {
+      if (!S.tagsOk) return;
+      var k = b.dataset.rm, v = b.dataset.v, own = (t[k] || []).indexOf(v) >= 0;
+      if (own) t[k] = t[k].filter(function (x) { return x !== v; });
+      if (S.auto[o.i][k === 'k' ? 'kw' : 'ar'].indexOf(v) >= 0) t.x = (t.x || []).concat([v]);
+      tagsChanged([o.file]);
+    } else if (b.id === 'plFix') {
+      $('plForm').hidden = !$('plForm').hidden;
+      $('plH').value = m.hen; $('plC').value = m.sho; $('plS').value = m.secs.join('／');
+    } else if (b.id === 'plNo') $('plForm').hidden = true;
+    else if (b.id === 'plOk') savePlace();
+    else if (b.id === 'plBack') { delete t.x; tagsChanged([o.file]); }
+  });
+  $('place').addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') { e.target.blur(); return; }
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return; // 変換を決める Enter では足さない
+    var id = e.target.id;
+    if (id === 'kwIn' || id === 'arIn') { var v = e.target.value; e.target.value = ''; addTags(id === 'kwIn' ? 'k' : 'a', v); }
+    else if (/^pl[HCS]$/.test(id)) savePlace();
+  });
+  // 入力の候補：この本で使った言葉
+  $('place').addEventListener('focusin', function (e) {
+    if (e.target.id !== 'kwIn') return;
+    var set = new Set(); S.m.forEach(function (m) { m.kw.forEach(function (x) { set.add(x.s); }); });
+    $('kwDl').innerHTML = Array.from(set).map(function (s) { return '<option value="' + esc(s) + '">'; }).join('');
+  });
+
+  /* ---------- 索引（目次・キーワード・条文・本文の検索） ---------- */
+  function pBtn(i) { return '<button data-go="' + i + '">p.' + label(i) + '</button>'; }
+  function gather(kind) { // 言葉 → 出てくるページ
+    var map = new Map();
+    S.m.forEach(function (m, i) { m[kind].forEach(function (x) { var r = map.get(x.s); if (!r) map.set(x.s, r = { s: x.s, p: [], m: 0 }); r.p.push(i); if (x.m) r.m = 1; }); });
+    return Array.from(map.values());
+  }
+  function wordRow(r) { return '<div class="w' + (r.m ? ' m' : '') + '"><b>' + esc(r.s) + '</b>' + r.p.slice(0, 15).map(pBtn).join('') + (r.p.length > 15 ? '<span class="note">ほか ' + (r.p.length - 15) + '</span>' : '') + '</div>'; }
+  function tocHtml() {
+    var hen = null, sho = null, o = actPage(), cur = o ? o.i : -1, rows = [];
+    S.m.forEach(function (m, i) {
+      if (m.hen !== hen) { hen = m.hen; sho = null; if (hen) rows.push({ c: 'h', t: hen, i: i }); }
+      if (m.sho !== sho) { sho = m.sho; if (sho) rows.push({ c: 'c', t: sho, i: i, n: m.of }); }
+      m.secs.forEach(function (s) { rows.push({ c: 's', t: s, i: i }); });
+    });
+    var at = -1; rows.forEach(function (r, k) { if (r.i <= cur) at = k; });
+    return rows.length ? rows.map(function (r, k) { return '<button class="r ' + r.c + (k === at ? ' cur' : '') + '" data-go="' + r.i + '"><span>' + esc(r.t) + '</span><em>p.' + label(r.i) + (r.n ? '（' + r.n + '）' : '') + '</em></button>'; }).join('')
+      : '<div class="note">まだ章の登録がありません。右の欄の［章・見出しを直す］で入れるか、家の PC で「文字を読み取る」を実行します。</div>';
+  }
+  function findHtml(q) {
+    var words = q.split(/[\s　]+/).map(TextTags.norm).filter(Boolean), art = TextTags.cleanArticle(q), isArt = /\d条/.test(art), h = '';
+    var hit = function (s) { s = TextTags.norm(s); return words.every(function (w) { return s.indexOf(w) >= 0; }); };
+    // 「民法9条」で「民法90条」は出さず、「民法9条1項」は出す。法律の名前なしの「177条」はどの法律でも
+    var artHit = function (s) { var i = s.indexOf(art); return i >= 0 && !/\d/.test(s.charAt(i - 1)) && !/^の\d/.test(s.slice(i + art.length)); };
+    var sec = []; S.m.forEach(function (m, i) { [i === 0 || S.m[i - 1].sho !== m.sho ? m.sho : ''].concat(m.secs).forEach(function (s) { if (s && hit(s)) sec.push([s, i]); }); });
+    if (sec.length) h += '<h5>見出し</h5>' + sec.slice(0, 30).map(function (r) { return '<button class="r" data-go="' + r[1] + '"><span>' + esc(r[0]) + '</span><em>p.' + label(r[1]) + '</em></button>'; }).join('');
+    var ar = gather('ar').filter(function (r) { return isArt ? artHit(r.s) : hit(r.s); }).sort(function (a, b) { return TextTags.cmpArticle(a.s, b.s); });
+    if (ar.length) h += '<h5>条文</h5>' + ar.slice(0, 40).map(wordRow).join('');
+    var kw = gather('kw').filter(function (r) { return hit(r.s); });
+    if (kw.length) h += '<h5>キーワード</h5>' + kw.slice(0, 40).map(wordRow).join('');
+    var tx = [];
+    S.m.forEach(function (m, i) {
+      var s = m.text.replace(/\n/g, '') + '\n' + TextTags.norm((S.notes[S.book.pages[i][0]] || {}).memo || '');
+      if (!words.every(function (w) { return s.indexOf(w) >= 0; })) return;
+      var k = s.indexOf(words[0]), a = Math.max(0, k - 14);
+      tx.push('<button class="r" data-go="' + i + '"><span>' + esc(s.slice(a, k)) + '<mark>' + esc(words[0]) + '</mark>' + esc(s.slice(k + words[0].length, k + words[0].length + 24)) + '</span><em>p.' + label(i) + '</em></button>');
+    });
+    if (tx.length) h += '<h5>本文・メモ（' + tx.length + ' ページ）</h5>' + tx.slice(0, 80).join('');
+    return h || '<div class="note">見つかりません。</div>';
+  }
+  function renderIdx() {
+    if (!view.idx || !S.book) return;
+    var q = $('idxQ').value.trim(), tab = view.idxTab, h;
+    $('idxTabs').querySelectorAll('button').forEach(function (b) { b.classList.toggle('on', !q && b.dataset.tab === tab); });
+    if (q) h = findHtml(q);
+    else if (tab === 'kw') h = gather('kw').sort(function (a, b) { return b.m - a.m || b.p.length - a.p.length || a.p[0] - b.p[0]; }).map(wordRow).join('') || '<div class="note">まだありません。</div>';
+    else if (tab === 'ar') {
+      var law = null;
+      h = gather('ar').sort(function (a, b) { return TextTags.cmpArticle(a.s, b.s); }).map(function (r) {
+        var l = /^\D*/.exec(r.s)[0], t = l === law ? '' : '<h5>' + esc(l || '法律の名前なし') + '</h5>'; law = l; return t + wordRow(r);
+      }).join('') || '<div class="note">まだありません。</div>';
+    } else h = tocHtml();
+    var list = $('idxList'), key = q + '|' + tab, top = list.scrollTop;
+    list.innerHTML = h; list.scrollTop = renderIdx.key === key ? top : 0; renderIdx.key = key;
+    var c = !q && tab === 'toc' && list.querySelector('.cur'); if (c) c.scrollIntoView({ block: 'nearest' });
+  }
+  $('idxQ').addEventListener('input', function () { clearTimeout(renderIdx.t); renderIdx.t = setTimeout(renderIdx, 200); });
+  $('idxTabs').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-tab]'); if (!b) return;
+    view.idxTab = b.dataset.tab; $('idxQ').value = ''; lsSet(VIEW_KEY, view); renderIdx();
+  });
+  $('idxList').addEventListener('click', function (e) { var b = e.target.closest('[data-go]'); if (b) go(Number(b.dataset.go)); });
+  $('idxBtn').addEventListener('click', function () { view.idx = view.idx ? 0 : 1; paintBar(); applySplit(); renderIdx(); });
+
   /* ---------- 右の欄：問題・メモ ---------- */
   function renderSide() {
     var o = actPage(); if (!o) return;
-    renderCurQ(); renderHoles();
+    renderCurQ(); renderPlace(); renderHoles(); renderIdx();
     var n = noteOf(o.file);
     $('sideTitle').textContent = 'p.' + label(o.i) + (view.spread === 2 ? (o.k ? '（右）' : '（左）') : '');
     $('memo').value = n.memo;
@@ -763,7 +942,7 @@
     $('qPane').style.width = view.qw + 'px';
     if (on && !$('qFrame').getAttribute('src')) $('qFrame').src = './';
     if (!on) { S.curQ = null; }
-    $('thumbs').hidden = !view.thumbs;
+    $('thumbs').hidden = !view.thumbs; $('idx').hidden = !view.idx;
     renderCurQ(); layout();
   }
   $('qFrame').addEventListener('load', function () { tellFrame({ type: 'hello' }); });
@@ -839,6 +1018,7 @@
     $('thumbBtn').classList.toggle('on', !!view.thumbs);
     $('fitBtn').textContent = view.fit === 'h' ? '↕ 高さ' : '↔ 幅';
     document.querySelectorAll('#tools [data-tool]').forEach(function (b) { b.classList.toggle('on', b.dataset.tool === view.tool); });
+    $('idxBtn').classList.toggle('on', !!view.idx);
     $('fillBtn').classList.toggle('on', !!view.fill);
     $('rulerBtn').classList.toggle('on', RULER.on);
     $('holeBtn').classList.toggle('on', !!view.holeAll);
@@ -908,6 +1088,8 @@
     if (e.key.toLowerCase() === 'l' && !e.ctrlKey && !e.metaKey && S.curQ != null && actPage()) { // 解いている問題を、このページにつなぐ／外す
       var o = actPage(); linkQ(S.curQ, o, noteOf(o.file).qids.indexOf(S.curQ) < 0); return;
     }
+    if (e.key.toLowerCase() === 'k' && !e.ctrlKey && !e.metaKey && $('kwIn')) { e.preventDefault(); $('kwIn').focus(); return; }
+    if (e.key.toLowerCase() === 'f' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (!view.idx) $('idxBtn').click(); $('idxQ').focus(); $('idxQ').select(); return; }
     if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) { if (!e.repeat) addRead(); return; }
     if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); step(-1); }
