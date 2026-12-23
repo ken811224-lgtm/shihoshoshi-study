@@ -71,10 +71,10 @@
     rows.forEach(function (r) { r.l.sort(function (p, q) { return p[0] - q[0]; }); });
     return rows;
   }
-  var JUNK = /^(判旨|注|ポイント|コラム|参考問題|参考判例|参考|答え|用語解説|原典鑑賞|事例\d*|正|不正|あり|なし|要|不要|程度|[ぁ-ん]+)$/;
+  var JUNK = /^(判旨|注|ポイント|コラム|参考問題|参考判例|参考|答え|用語解説|原典鑑賞|事例\d*|学習の急所|当たり前|注意点?|本書のルール|コピー|すぐにでも合格|法改正情報|正|不正|あり|なし|要|不要|程度|[ぁ-ん]+)$/;
   function cleanWord(s) {
     s = norm(s).replace(/^(?:発展課題|参考判例|重要)/, '');
-    var s0 = s; s = s.replace(/^[\s\d①-⑳●○〇◯・.,、。:;「」『』()〔〕【】《》→←ー\-!丿\]\[|■]+/, '').replace(/[\s・.,、。:;「」『』()〔〕【】《》→←\-!丿\]\[|■]+$/, '');
+    var s0 = s; s = s.replace(/^[\s\/\d①-⑳●○〇◯・.,、。:;「」『』()〔〕【】《》→←ー\-!丿\]\[|■]+/, '').replace(/[\s・.,、。:;「」『』()〔〕【】《》→←\-!丿\]\[|■]+$/, '');
     // 「公共の福祉」考察の前提 のように、外したかぎかっこの相手が残っているときは戻す
     if (s.indexOf('」') >= 0 && s.indexOf('「') < 0) s = '「' + s;
     if (s.indexOf('「') >= 0 && s.indexOf('」') < 0) s = s0.indexOf('」') >= 0 ? s + '」' : s.replace('「', '');
@@ -87,21 +87,27 @@
     if (s.length < 2 || s.length > 18 || JUNK.test(s)) return false;
     if (!/[一-龥ァ-ヶ]/.test(s) || /[、。?？]/.test(s)) return false;
     if (s.length < 4 && /[ぁ-ん]$/.test(s)) return false;       // 「高い」「低い」など
+    if (/^(金?\d|住所|(代表)?取締役[A-Z]|年月日|分の|日?登記$|地積|平成\d|令和\d|昭和\d)/.test(s) || /(です|ます)$/.test(s)) return false; // 申請書の例の中の字
     if (/\d+条/.test(s) && !articlesRest(s)) return false;      // 条文だけのもの
     return true;
   }
   function articlesRest(s) { ART.lastIndex = 0; return s.replace(ART, '').replace(/[・、のと及び]/g, '').length > 2; }
 
-  function readPage(p) {
+  function bodyOf(p) { // 本文の字の高さ
+    var hs = (p && p.l || []).filter(function (l) { return bare(l[3]).length > 8; }).map(function (l) { return l[2]; }).sort(function (a, b) { return a - b; });
+    return hs.length ? hs[hs.length >> 1] : 0;
+  }
+  function readPage(p, book) {
     var out = { head: null, hen: null, title: null, secs: [], kw: [], ar: [], text: '' };
     if (!p || !p.l || !p.l.length) return out;
     p = { w: p.w, h: p.h, l: p.l.map(function (l) { return [l[0], l[1], l[2], fix(l[3]), l[4]]; }) };
-    var W = p.w, hs = p.l.filter(function (l) { return bare(l[3]).length > 8; }).map(function (l) { return l[2]; }).sort(function (a, b) { return a - b; });
-    var body = hs.length ? hs[hs.length >> 1] : 24, main = [], headL = [];
+    // 登記簿の見本など字の小さいページでは、本ぜんぶのふつうの高さを使う（小さい字と比べて何でも見出しにしない）
+    var W = p.w, body = bodyOf(p) || book || 24; if (book && body < book * 0.85) body = book;
+    var main = [], headL = [];
     p.l.forEach(function (l) {
       var t = norm(bare(l[3]));
       if (l[1] < body * 1.3 && l[0] > W * 0.55 && l[2] < body * 0.95 && t.length < 24) { headL.push(l); return; }     // 上の柱「第3章 ▪ …」
-      var v = l[0] > W * 0.88 && /^第?(\d{1,2})編(.*)$/.exec(t); if (v) { out.hen = { no: +v[1], title: v[2] }; return; } // 右の端の「第1編 人権」
+      var v = l[0] > W * 0.88 && /^第?(\d{1,2})(編|部)(.*)$/.exec(t); if (v) { out.hen = { no: +v[1], u: v[2], title: v[3] }; return; } // 右の端の「第1編 人権」「第1部 基本編」
       if (/^\d{1,4}$/.test(t)) return;                                                                              // ページ番号・見出しの番号
       main.push(l);
     });
@@ -113,11 +119,13 @@
     var rows = rowsOf(main), big = [], red = [], tail = null, flat = []; // red＝{ s, y, x, right }：最後の行の場所も持つ
     rows.forEach(function (r) {
       var carry = tail; tail = null;
+      // 「参考 閉鎖登記簿」の題
+      var ref = /^参考(?!問題|判例)(.{2,16})$/.exec(norm(r.l.map(function (l) { return bare(l[3]); }).join(''))); if (ref && r.l[0][0] < W * 0.05) red.push({ s: ref[1], y: -999 });
       r.l.forEach(function (l, li) {
         var t = norm(bare(l[3])), k = l[2] / body;
         flat.push(t);
-        if (k >= 1.75) { if (t.length > 1 || !(l[4] || l[3].charAt(0) === '⟦')) big.push(t); return; } // 赤い四角の番号（1 字）は章の題に入れない
-        if (k >= 1.32 && t.length >= 2) { var s = cleanWord(t); if (s.length >= 2) out.secs.push(s); return; }
+        if (k >= 1.75) { if (l[1] < p.h * 0.2 && (t.length > 1 || !(l[4] || l[3].charAt(0) === '⟦'))) big.push(t); return; } // 章の扉はページの上だけ（図の中の大きな字は使わない）。赤い四角の番号（1 字）は章の題に入れない
+        if (k >= 1.32 && t.length >= 2 && l[0] < W * 0.2) { var s = cleanWord(t); if (s.length >= 2 && !/[=→]/.test(s) && /[一-龥ァ-ヶ]/.test(s)) out.secs.push(s); return; }
         if (l[4] && l[2] >= body * 1.1) red.push({ s: t, y: -999 });
         var parts = l[3].split(/(⟦[^⟧]*⟧)/).filter(Boolean);
         parts.forEach(function (q, i) {
@@ -140,7 +148,7 @@
     if (big.length) {
       var b = /^第?(\d{1,2})(章|編|部)(.*)$/.exec(big.join(''));
       if (b && b[2] === '章') out.title = { no: +b[1], title: b[3] };
-      else if (b) out.hen = { no: +b[1], title: b[3], door: 1 };
+      else if (b && b[3].length < 20) out.hen = { no: +b[1], u: b[2], title: b[3], door: 1 };
       else if (big.join('').length >= 3) out.title = { no: 0, title: big.join('') };
     }
     // キーワード：赤い字・囲みの題・事件名
@@ -160,9 +168,10 @@
 
   /* ---------- 本ぜんぶ：章の続きぐあいを決める ---------- */
   function readBook(list) {
-    var pg = list.map(readPage), runs = [], cur = null, hen = null, henT = {}, i;
+    var bs = list.map(bodyOf).filter(Boolean).sort(function (a, b) { return a - b; }), book = bs[bs.length >> 1] || 0, unit = '編';
+    var pg = list.map(function (p) { return readPage(p, book); }), runs = [], cur = null, hen = null, henT = {}, i;
     // 編：同じ番号のいちばん多い題を使う
-    pg.forEach(function (p) { if (p.hen && p.hen.title) { var t = henT[p.hen.no] = henT[p.hen.no] || {}; t[p.hen.title] = (t[p.hen.title] || 0) + (p.hen.door ? 100 : 1); } });
+    pg.forEach(function (p) { if (p.hen) unit = p.hen.u; if (p.hen && p.hen.title) { var t = henT[p.hen.no] = henT[p.hen.no] || {}; t[p.hen.title] = (t[p.hen.title] || 0) + (p.hen.door ? 100 : 1); } });
     function best(t) { return Object.keys(t || {}).sort(function (a, b) { return t[b] - t[a] || b.length - a.length; })[0] || ''; }
     // 柱は端が切れて「人権の享有主」になることがある：短いものの票は、それで始まる長いものにも入れる
     function bestHead(t) {
@@ -175,10 +184,11 @@
     for (i = 0; i < pg.length; i++) {
       var p = pg[i];
       if (p.hen && (hen == null || p.hen.no >= hen)) hen = p.hen.no;
-      if (p.title) {
+      // 番号の読めない大きな字は、次の柱が新しい章のときだけ扉とみる
+      if (p.title && (p.title.no || (nextHead(i) && (!cur || nextHead(i) !== cur.no)))) {
         var no = nextHead(i) || p.title.no || 0;       // 扉の番号は読み違えやすいので、次のページの柱を先に信じる
         if (no && (!cur || cur.no !== no || cur.from < i - 5)) open(no, i);
-        if (cur && no === cur.no && p.title.title) cur.t[p.title.title] = (cur.t[p.title.title] || 0) + 3;
+        if (cur && no === cur.no && p.title.title) cur.t[p.title.title] = (cur.t[p.title.title] || 0) + (/[一-龥].*[一-龥]/.test(p.title.title) ? 60 : 3); // 扉の大きな字は柱より確か
       } else if (p.head) {
         var n = p.head.no;
         // 読み違いで章が飛ばないように：次の章・第 1 章に戻る・次の柱も同じ番号、のどれかのときだけ変える
@@ -193,7 +203,7 @@
     runAt.forEach(function (r, i) { if (r) henAt[i] = Number(best(r.hc)) || null; });
     runs.forEach(function (r) { r.name = '第' + r.no + '章' + (bestHead(r.t) ? ' ' + bestHead(r.t) : ''); });
     return pg.map(function (p, i) {
-      return { hen: henAt[i] ? '第' + henAt[i] + '編' + (best(henT[henAt[i]]) ? ' ' + best(henT[henAt[i]]) : '') : '', sho: runAt[i] ? runAt[i].name : '', secs: p.secs, kw: p.kw, ar: p.ar, text: p.text };
+      return { hen: henAt[i] ? '第' + henAt[i] + unit + (best(henT[henAt[i]]) ? ' ' + best(henT[henAt[i]]) : '') : '', sho: runAt[i] ? runAt[i].name : '', secs: p.secs, kw: p.kw, ar: p.ar, text: p.text };
     });
   }
 
@@ -214,6 +224,7 @@
       r.secs = t.s ? t.s.split(/[／\/]/).map(function (s) { return s.trim(); }).filter(Boolean) : (a.secs || []);
       r.cont = r.secs.length ? '' : sec;            // 見出しのないページは、前のページの見出しの続き
       r.before = sec;
+      if (!t.s && i && r.secs.length === 1 && r.secs[0] === sec) { r.secs = []; r.cont = sec; } // 同じ見出しをもう一度拾ったもの
       if (r.secs.length) sec = r.secs[r.secs.length - 1];
       var x = t.x || [];
       r.kw = (t.k || []).map(function (s) { return { s: s, m: 1 }; }).concat((a.kw || []).filter(function (s) { return x.indexOf(s) < 0 && (t.k || []).indexOf(s) < 0; }).map(function (s) { return { s: s }; }));

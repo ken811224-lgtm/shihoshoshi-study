@@ -3,7 +3,7 @@
  * 問題の文は、同じアドレスの問題集アプリが端末にしまったもの（IndexedDB）を読むだけ。 */
 (function () {
   'use strict';
-  var VER = '1.15.0';
+  var VER = '1.15.1';
   var URL_KEY = 'sms.url', PEND_KEY = 'sms.text.pending', POS_KEY = 'sms.text.pos', VIEW_KEY = 'sms.text.view';
   var BOOK_FILE = '_book';
   var COLORS = { hl: ['#ffe14d', '#8be28b', '#ff9ec4', '#8cc8ff'], pen: ['#d92d20', '#1d4ed8', '#111111', '#15803d'] };
